@@ -26,12 +26,14 @@ export default async function handler(req, res) {
   const {
     action,
     teacher_id,
+    teacher_ids,
     template_name,
     params,
     title,
     body,
     due_date,
     assigned_department,
+    reference_no,
   } = req.body || {};
 
   // Broadcast an announcement to all Messenger-linked, approved teachers in the admin's school
@@ -57,19 +59,29 @@ export default async function handler(req, res) {
     return res.status(200).json({ ok: true, sent, failed });
   }
 
-  // Broadcast a newly created memo to Messenger-linked teachers in the target department (or ALL)
+  // Broadcast a newly created memo OR assigned task to selected teachers, department, or ALL
   if (action === "broadcast_memo") {
     const { data: members } = await supabaseAdmin
       .from("profiles")
-      .select("full_name, department, messenger_psid")
+      .select("id, full_name, department, messenger_psid")
       .eq("school_id", admin.school_id)
       .eq("approved", true)
       .not("messenger_psid", "is", null);
 
-    const dept = (assigned_department || "ALL").trim().toLowerCase();
-    const targets = (members || []).filter(
-      (m) => dept === "all" || (m.department || "").trim().toLowerCase() === dept
-    );
+    let targets = members || [];
+    if (Array.isArray(teacher_ids) && teacher_ids.length > 0) {
+      const idSet = new Set(teacher_ids);
+      targets = targets.filter((m) => idSet.has(m.id));
+    } else {
+      const dept = (assigned_department || "ALL").trim().toLowerCase();
+      targets = targets.filter(
+        (m) => dept === "all" || (m.department || "").trim().toLowerCase() === dept
+      );
+    }
+
+    const displayTitle = reference_no
+      ? `${title || "New Memo"} (${reference_no})`
+      : title || "New Memo";
 
     let sent = 0;
     let failed = 0;
@@ -77,7 +89,7 @@ export default async function handler(req, res) {
       const r = await sendUtilityTemplate(m.messenger_psid, "memo_deadline_reminder_v2", [
         admin.schools?.name || "School",
         m.full_name || "Teacher",
-        title || "New Memo",
+        displayTitle,
         due_date || "TBD",
         "PENDING",
       ]);

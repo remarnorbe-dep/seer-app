@@ -1,4 +1,4 @@
-import { X, CheckCircle2, AlertCircle, Info } from "lucide-react";
+import { X, CheckCircle2, AlertCircle, Info, Loader2 } from "lucide-react";
 
 export function todayManila() {
   return new Intl.DateTimeFormat("en-CA", {
@@ -20,6 +20,30 @@ export function formatDate(dateStr) {
   });
 }
 
+export function formatDateShort(dateStr) {
+  if (!dateStr) return { month: "—", day: "—" };
+  const d = new Date(`${dateStr}T00:00:00`);
+  if (Number.isNaN(d.getTime())) return { month: "—", day: dateStr };
+  return {
+    month: d.toLocaleDateString("en-PH", { month: "short" }).toUpperCase(),
+    day: String(d.getDate()),
+    weekday: d.toLocaleDateString("en-PH", { weekday: "short" }),
+  };
+}
+
+export function greetingManila() {
+  const hour = Number(
+    new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Asia/Manila",
+      hour: "2-digit",
+      hour12: false,
+    }).format(new Date())
+  );
+  if (hour < 12) return "Good morning";
+  if (hour < 18) return "Good afternoon";
+  return "Good evening";
+}
+
 export function daysUntil(dateStr) {
   if (!dateStr) return null;
   const now = new Date(`${todayManila()}T00:00:00`);
@@ -36,45 +60,186 @@ export function generateLinkCode() {
   return code;
 }
 
+const AVATAR_TONES = [
+  "bg-indigo-100 text-indigo-700 ring-indigo-200/70",
+  "bg-sky-100 text-sky-700 ring-sky-200/70",
+  "bg-emerald-100 text-emerald-700 ring-emerald-200/70",
+  "bg-amber-100 text-amber-800 ring-amber-200/70",
+  "bg-rose-100 text-rose-700 ring-rose-200/70",
+  "bg-violet-100 text-violet-700 ring-violet-200/70",
+  "bg-teal-100 text-teal-700 ring-teal-200/70",
+];
+
+export function Avatar({ name = "?", size = "md", className = "" }) {
+  const parts = String(name || "?").trim().split(/\s+/);
+  const initials =
+    parts.length >= 2
+      ? `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase()
+      : String(parts[0] || "?").slice(0, 2).toUpperCase();
+
+  let hash = 0;
+  for (let i = 0; i < String(name).length; i++) {
+    hash = String(name).charCodeAt(i) + ((hash << 5) - hash);
+  }
+  const tone = AVATAR_TONES[Math.abs(hash) % AVATAR_TONES.length];
+  const sizes = {
+    xs: "w-6 h-6 text-[10px]",
+    sm: "w-7 h-7 text-[10px]",
+    md: "w-9 h-9 text-xs",
+    lg: "w-11 h-11 text-sm",
+  };
+
+  return (
+    <div
+      title={name}
+      className={`rounded-full font-bold inline-flex items-center justify-center shrink-0 ring-1 ${
+        sizes[size] || sizes.md
+      } ${tone} ${className}`}
+    >
+      {initials}
+    </div>
+  );
+}
+
+export function ProgressRing({ pct = 0, size = 44, stroke = 4 }) {
+  const clamped = Math.max(0, Math.min(100, Number(pct) || 0));
+  const radius = (size - stroke) / 2;
+  const circumference = 2 * Math.PI * radius;
+  const offset = circumference - (clamped / 100) * circumference;
+  const color = clamped === 100 ? "#10b981" : clamped >= 50 ? "#2563eb" : "#f59e0b";
+
+  return (
+    <div className="relative inline-flex items-center justify-center shrink-0" style={{ width: size, height: size }}>
+      <svg width={size} height={size} className="-rotate-90">
+        <circle
+          cx={size / 2}
+          cy={size / 2}
+          r={radius}
+          fill="none"
+          stroke="#e2e8f0"
+          strokeWidth={stroke}
+        />
+        <circle
+          cx={size / 2}
+          cy={size / 2}
+          r={radius}
+          fill="none"
+          stroke={color}
+          strokeWidth={stroke}
+          strokeDasharray={circumference}
+          strokeDashoffset={offset}
+          strokeLinecap="round"
+          className="transition-all duration-500 ease-out"
+        />
+      </svg>
+      <span className="absolute text-[10px] font-extrabold text-slate-800">{clamped}%</span>
+    </div>
+  );
+}
+
+const BUTTON_VARIANTS = {
+  primary: "bg-blue-700 hover:bg-blue-800 text-white shadow-sm",
+  success: "bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm",
+  warning: "bg-amber-500 hover:bg-amber-600 text-white shadow-sm",
+  danger: "bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200",
+  dark: "bg-slate-900 hover:bg-slate-800 text-white shadow-sm",
+  soft: "bg-slate-100 hover:bg-slate-200 text-slate-700",
+  softBlue: "bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200/60",
+  softEmerald: "bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200/60",
+};
+
+export function ActionButton({
+  loading = false,
+  disabled = false,
+  loadingText,
+  variant = "primary",
+  icon: Icon,
+  className = "",
+  children,
+  ...props
+}) {
+  const isDisabled = disabled || loading;
+  return (
+    <button
+      {...props}
+      disabled={isDisabled}
+      className={`inline-flex items-center justify-center gap-1.5 font-semibold transition-all cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed active:scale-[0.98] ${
+        BUTTON_VARIANTS[variant] || BUTTON_VARIANTS.primary
+      } ${className}`}
+    >
+      {loading ? (
+        <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+      ) : (
+        Icon && <Icon className="w-3.5 h-3.5 shrink-0" />
+      )}
+      <span>{loading && loadingText ? loadingText : children}</span>
+    </button>
+  );
+}
+
 const BADGE_STYLES = {
   // Memo / Submissions
-  PENDING: "bg-amber-50 text-amber-700 border-amber-200",
-  IN_PROGRESS: "bg-blue-50 text-blue-700 border-blue-200",
-  SUBMITTED: "bg-emerald-50 text-emerald-700 border-emerald-200",
+  PENDING: "bg-amber-50 text-amber-700 border-amber-200/80",
+  IN_PROGRESS: "bg-blue-50 text-blue-700 border-blue-200/80",
+  SUBMITTED: "bg-emerald-50 text-emerald-700 border-emerald-200/80",
   // COT
-  REQUESTED: "bg-amber-50 text-amber-700 border-amber-200",
-  CONFIRMED: "bg-emerald-50 text-emerald-700 border-emerald-200",
-  RESCHEDULED: "bg-orange-50 text-orange-700 border-orange-200",
-  COMPLETED: "bg-slate-100 text-slate-700 border-slate-200",
-  CANCELLED: "bg-rose-50 text-rose-700 border-rose-200",
+  REQUESTED: "bg-amber-50 text-amber-700 border-amber-200/80",
+  CONFIRMED: "bg-emerald-50 text-emerald-700 border-emerald-200/80",
+  RESCHEDULED: "bg-orange-50 text-orange-700 border-orange-200/80",
+  COMPLETED: "bg-slate-100 text-slate-700 border-slate-200/80",
+  CANCELLED: "bg-rose-50 text-rose-700 border-rose-200/80",
   // Leave
-  FILED: "bg-amber-50 text-amber-700 border-amber-200",
-  ACKNOWLEDGED: "bg-emerald-50 text-emerald-700 border-emerald-200",
-  RETURNED: "bg-rose-50 text-rose-700 border-rose-200",
+  FILED: "bg-amber-50 text-amber-700 border-amber-200/80",
+  ACKNOWLEDGED: "bg-emerald-50 text-emerald-700 border-emerald-200/80",
+  RETURNED: "bg-rose-50 text-rose-700 border-rose-200/80",
   // Repairs
-  REPORTED: "bg-amber-50 text-amber-700 border-amber-200",
-  ONGOING: "bg-blue-50 text-blue-700 border-blue-200",
-  FIXED: "bg-emerald-50 text-emerald-700 border-emerald-200",
+  REPORTED: "bg-amber-50 text-amber-700 border-amber-200/80",
+  ONGOING: "bg-blue-50 text-blue-700 border-blue-200/80",
+  FIXED: "bg-emerald-50 text-emerald-700 border-emerald-200/80",
   // Urgency / Categories
-  URGENT: "bg-rose-50 text-rose-700 border-rose-200",
-  NORMAL: "bg-slate-100 text-slate-600 border-slate-200",
-  LOW: "bg-sky-50 text-sky-700 border-sky-200",
-  MEETING: "bg-indigo-50 text-indigo-700 border-indigo-200",
-  EVENT: "bg-violet-50 text-violet-700 border-violet-200",
-  GENERAL: "bg-slate-100 text-slate-600 border-slate-200",
+  URGENT: "bg-rose-50 text-rose-700 border-rose-200/80",
+  NORMAL: "bg-slate-100 text-slate-600 border-slate-200/80",
+  LOW: "bg-sky-50 text-sky-700 border-sky-200/80",
+  MEETING: "bg-indigo-50 text-indigo-700 border-indigo-200/80",
+  EVENT: "bg-violet-50 text-violet-700 border-violet-200/80",
+  GENERAL: "bg-slate-100 text-slate-600 border-slate-200/80",
   // Roles
-  ADMIN: "bg-blue-50 text-blue-700 border-blue-200",
-  DEPT_HEAD: "bg-indigo-50 text-indigo-700 border-indigo-200",
-  TEACHER: "bg-slate-100 text-slate-700 border-slate-200",
+  ADMIN: "bg-blue-50 text-blue-700 border-blue-200/80",
+  DEPT_HEAD: "bg-indigo-50 text-indigo-700 border-indigo-200/80",
+  TEACHER: "bg-slate-100 text-slate-700 border-slate-200/80",
+  // Type tags
+  TASK: "bg-violet-50 text-violet-700 border-violet-200/80",
+  MEMO: "bg-sky-50 text-sky-700 border-sky-200/80",
+};
+
+const DOT_STYLES = {
+  PENDING: "bg-amber-500",
+  REQUESTED: "bg-amber-500",
+  FILED: "bg-amber-500",
+  REPORTED: "bg-amber-500",
+  SUBMITTED: "bg-emerald-500",
+  CONFIRMED: "bg-emerald-500",
+  ACKNOWLEDGED: "bg-emerald-500",
+  FIXED: "bg-emerald-500",
+  IN_PROGRESS: "bg-blue-500",
+  ONGOING: "bg-blue-500",
+  URGENT: "bg-rose-500",
+  CANCELLED: "bg-rose-500",
+  RETURNED: "bg-rose-500",
+  RESCHEDULED: "bg-orange-500",
+  TASK: "bg-violet-500",
+  MEMO: "bg-sky-500",
 };
 
 export function StatusBadge({ value, className = "" }) {
   const key = String(value || "").toUpperCase();
   const style = BADGE_STYLES[key] || "bg-slate-100 text-slate-600 border-slate-200";
+  const dot = DOT_STYLES[key];
   return (
     <span
-      className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold border whitespace-nowrap ${style} ${className}`}
+      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border whitespace-nowrap ${style} ${className}`}
     >
+      {dot && <span className={`w-1.5 h-1.5 rounded-full ${dot}`} />}
       {key.replaceAll("_", " ")}
     </span>
   );
@@ -85,14 +250,14 @@ export function DuePill({ dueDate }) {
   if (diff === null) return null;
   if (diff < 0) {
     return (
-      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-50 text-rose-700 border border-rose-200 whitespace-nowrap">
+      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200 whitespace-nowrap">
         {Math.abs(diff)}d overdue
       </span>
     );
   }
   if (diff === 0) {
     return (
-      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-orange-50 text-orange-700 border border-orange-200 whitespace-nowrap">
+      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-orange-50 text-orange-700 border border-orange-200 whitespace-nowrap">
         Due today
       </span>
     );
@@ -113,13 +278,13 @@ export function DuePill({ dueDate }) {
 
 export function EmptyState({ icon: Icon, title, description, action }) {
   return (
-    <div className="bg-white border border-dashed border-slate-300 rounded-2xl p-8 text-center">
+    <div className="bg-white border border-dashed border-slate-300 rounded-2xl p-10 text-center shadow-xs">
       {Icon && (
-        <div className="mx-auto w-11 h-11 rounded-xl bg-slate-100 text-slate-400 flex items-center justify-center mb-3">
+        <div className="mx-auto w-12 h-12 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center mb-3">
           <Icon className="w-5 h-5" />
         </div>
       )}
-      <p className="text-sm font-semibold text-slate-800">{title}</p>
+      <p className="text-sm font-bold text-slate-800">{title}</p>
       {description && <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">{description}</p>}
       {action && <div className="mt-4">{action}</div>}
     </div>
@@ -129,8 +294,8 @@ export function EmptyState({ icon: Icon, title, description, action }) {
 export function Modal({ open, title, subtitle, onClose, children }) {
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/40 backdrop-blur-[1px] p-0 sm:p-4">
-      <div className="bg-white w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl shadow-xl border border-slate-200 max-h-[90vh] flex flex-col">
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/45 backdrop-blur-[2px] p-0 sm:p-4">
+      <div className="bg-white w-full sm:max-w-lg rounded-t-3xl sm:rounded-2xl shadow-2xl border border-slate-200 max-h-[92vh] flex flex-col animate-modal-pop">
         <div className="px-5 py-4 border-b border-slate-100 flex items-start justify-between gap-3">
           <div>
             <h2 className="text-base font-bold text-slate-900">{title}</h2>
@@ -138,7 +303,7 @@ export function Modal({ open, title, subtitle, onClose, children }) {
           </div>
           <button
             onClick={onClose}
-            className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+            className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition"
           >
             <X className="w-5 h-5" />
           </button>
@@ -160,9 +325,9 @@ export function Toast({ toast, onDismiss }) {
     toast.type === "success" ? CheckCircle2 : toast.type === "error" ? AlertCircle : Info;
 
   return (
-    <div className="fixed bottom-4 right-4 z-50 max-w-sm animate-fade-in">
+    <div className="fixed bottom-5 right-5 z-50 max-w-sm animate-fade-in">
       <div
-        className={`flex items-center gap-2.5 px-4 py-3 rounded-xl shadow-lg text-sm font-medium ${
+        className={`flex items-center gap-2.5 px-4 py-3 rounded-2xl shadow-xl text-sm font-medium ${
           styles[toast.type] || styles.info
         }`}
       >
