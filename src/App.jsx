@@ -70,6 +70,7 @@ export default function App() {
     description: "",
     due_date: todayManila(),
     assigned_department: "ALL",
+    notify_messenger: true,
   });
   const [annForm, setAnnForm] = useState({
     title: "",
@@ -248,15 +249,37 @@ export default function App() {
         );
       }
 
+      let messengerMsg = "";
+      if (memoForm.notify_messenger && isAdmin) {
+        const res = await fetch("/api/notify", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${session.access_token}`,
+          },
+          body: JSON.stringify({
+            action: "broadcast_memo",
+            title: memoForm.title.trim(),
+            due_date: memoForm.due_date,
+            assigned_department: memoForm.assigned_department || "ALL",
+          }),
+        });
+        const data = await res.json();
+        if (res.ok) {
+          messengerMsg = ` Sent to ${data.sent || 0} linked Messenger account(s).`;
+        }
+      }
+
       setMemoForm({
         title: "",
         reference_no: "",
         description: "",
         due_date: todayManila(),
         assigned_department: "ALL",
+        notify_messenger: true,
       });
       setModal(null);
-      notify("success", `Memo created with ${targets.length} teacher tracking rows.`);
+      notify("success", `Memo created with ${targets.length} teacher tracking rows.${messengerMsg}`);
       loadData();
     } catch (err) {
       notify("error", err.message);
@@ -1498,6 +1521,14 @@ export default function App() {
               onChange={(e) => setMemoForm({ ...memoForm, description: e.target.value })}
             />
           </div>
+          <label className="flex items-center gap-2 text-xs text-slate-700">
+            <input
+              type="checkbox"
+              checked={memoForm.notify_messenger}
+              onChange={(e) => setMemoForm({ ...memoForm, notify_messenger: e.target.checked })}
+            />
+            Notify assigned teachers on Messenger immediately (<code>memo_deadline_reminder_v2</code>)
+          </label>
           <button className="w-full bg-blue-700 hover:bg-blue-800 text-white py-2.5 rounded-xl font-semibold">
             Save Memo
           </button>
