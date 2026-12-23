@@ -50,23 +50,20 @@ export async function sendUtilityTemplate(psid, templateName, params = []) {
   return postToMeta(
     {
       recipient: { id: psid },
+      messaging_type: "UTILITY",
       message: {
-        attachment: {
-          type: "template",
-          payload: {
-            template_type: "utility",
-            name: templateName,
-            language: { code: "en_US" },
-            components: [
-              {
-                type: "body",
-                parameters: params.map((value) => ({
-                  type: "text",
-                  text: String(value),
-                })),
-              },
-            ],
-          },
+        template: {
+          name: templateName,
+          language: { code: "en_US" },
+          components: [
+            {
+              type: "body",
+              parameters: params.map((value) => ({
+                type: "text",
+                text: String(value),
+              })),
+            },
+          ],
         },
       },
     },
