@@ -65,7 +65,7 @@ export default function App() {
         },
         body: JSON.stringify({
           teacher_id: cot.teacher_id,
-          template_name: "cot_schedule_update",
+          template_name: "cot_schedule_update_v2",
           params: [
             profile.schools?.name || "School",
             cot.profiles?.full_name || "Teacher",
@@ -90,7 +90,7 @@ export default function App() {
         },
         body: JSON.stringify({
           teacher_id: leave.teacher_id,
-          template_name: "leave_status_update",
+          template_name: "leave_status_update_v2",
           params: [
             profile.schools?.name || "School",
             leave.profiles?.full_name || "Teacher",

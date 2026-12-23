@@ -25,7 +25,7 @@ export default async function handler(req, res) {
     const psid = sub.profiles?.messenger_psid;
     if (!psid) continue;
 
-    await sendUtilityTemplate(psid, "memo_deadline_reminder", [
+    await sendUtilityTemplate(psid, "memo_deadline_reminder_v2", [
       sub.profiles.schools?.name || "School",
       sub.profiles.full_name,
       sub.memos.title,
