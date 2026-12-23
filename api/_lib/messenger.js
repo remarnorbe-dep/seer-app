@@ -4,24 +4,33 @@ function getMessagesUrl() {
   return `https://graph.facebook.com/${GRAPH_VERSION}/${process.env.META_PAGE_ID}/messages?access_token=${process.env.META_PAGE_ACCESS_TOKEN}`;
 }
 
-export async function sendText(psid, text) {
+async function postToMeta(body, label) {
   const res = await fetch(getMessagesUrl(), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
+    body: JSON.stringify(body),
+  });
+  const data = await res.json();
+  if (!res.ok || data?.error) {
+    console.error(`[Messenger:${label}] Meta API error:`, res.status, JSON.stringify(data));
+  }
+  return data;
+}
+
+export async function sendText(psid, text) {
+  return postToMeta(
+    {
       recipient: { id: psid },
       messaging_type: "RESPONSE",
       message: { text },
-    }),
-  });
-  return res.json();
+    },
+    "sendText"
+  );
 }
 
 export async function sendQuickReplies(psid, text, replies) {
-  const res = await fetch(getMessagesUrl(), {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
+  return postToMeta(
+    {
       recipient: { id: psid },
       messaging_type: "RESPONSE",
       message: {
@@ -32,16 +41,14 @@ export async function sendQuickReplies(psid, text, replies) {
           payload: r.payload,
         })),
       },
-    }),
-  });
-  return res.json();
+    },
+    "sendQuickReplies"
+  );
 }
 
 export async function sendUtilityTemplate(psid, templateName, params = []) {
-  const res = await fetch(getMessagesUrl(), {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
+  return postToMeta(
+    {
       recipient: { id: psid },
       message: {
         attachment: {
@@ -62,7 +69,7 @@ export async function sendUtilityTemplate(psid, templateName, params = []) {
           },
         },
       },
-    }),
-  });
-  return res.json();
+    },
+    `template:${templateName}`
+  );
 }
