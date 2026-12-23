@@ -23,7 +23,32 @@ export default async function handler(req, res) {
     return res.status(403).json({ error: "Admin only" });
   }
 
-  const { teacher_id, template_name, params } = req.body;
+  const { action, teacher_id, template_name, params, title, body } = req.body || {};
+
+  // Broadcast an announcement to all Messenger-linked, approved teachers in the admin's school
+  if (action === "broadcast_announcement") {
+    const { data: members } = await supabaseAdmin
+      .from("profiles")
+      .select("messenger_psid")
+      .eq("school_id", admin.school_id)
+      .eq("approved", true)
+      .not("messenger_psid", "is", null);
+
+    let sent = 0;
+    let failed = 0;
+    for (const m of members || []) {
+      const r = await sendUtilityTemplate(m.messenger_psid, "school_announcement_v2", [
+        admin.schools?.name || "School",
+        title || "Announcement",
+        body || "",
+      ]);
+      if (r?.message_id) sent++;
+      else failed++;
+    }
+    return res.status(200).json({ ok: true, sent, failed });
+  }
+
+  // Send single-teacher Utility Template notification
   const { data: teacher } = await supabaseAdmin
     .from("profiles")
     .select("messenger_psid, school_id")
@@ -35,5 +60,5 @@ export default async function handler(req, res) {
   }
 
   const result = await sendUtilityTemplate(teacher.messenger_psid, template_name, params);
-  return res.status(200).json({ ok: true, result });
+  return res.status(200).json({ ok: !result?.error, result });
 }
