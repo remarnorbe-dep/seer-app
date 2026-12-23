@@ -4,7 +4,7 @@ const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 
 export async function parseTeacherMessage(text, todayIso, hasPhoto = false) {
   const response = await ai.models.generateContent({
-    model: "gemini-2.5-flash",
+    model: "gemini-3.5-flash-lite",
     contents: `Today is ${todayIso} (Asia/Manila).
 A school teacher sent this Messenger message${hasPhoto ? " WITH A PHOTO ATTACHMENT" : ""} to the SEER bot:
 "${text}"
