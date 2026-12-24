@@ -13,12 +13,14 @@ import {
   MapPin,
   Clock,
   Sparkles,
+  Send,
 } from "lucide-react";
 import {
   StatusBadge,
   DuePill,
   Avatar,
   ProgressRing,
+  ActionButton,
   formatDate,
   formatDateShort,
   greetingManila,
@@ -34,6 +36,8 @@ export default function TodayView({
   leaves,
   repairs,
   announcements,
+  busy = {},
+  onSendDigest,
   onNavigate,
   onOpenModal,
   onCopyMemoGC,
@@ -123,6 +127,16 @@ export default function TodayView({
                 >
                   <Megaphone className="w-3.5 h-3.5" /> Notice
                 </button>
+                <ActionButton
+                  variant="soft"
+                  icon={Send}
+                  loading={Boolean(busy.sendDigest)}
+                  loadingText="Sending..."
+                  onClick={onSendDigest}
+                  className="bg-emerald-500/90 hover:bg-emerald-500 text-white px-3.5 py-2 rounded-xl text-xs border border-white/20"
+                >
+                  Send Digest
+                </ActionButton>
               </>
             )}
             {!isAdmin && (

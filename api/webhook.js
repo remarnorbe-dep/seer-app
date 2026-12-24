@@ -11,6 +11,101 @@ function todayManila() {
   }).format(new Date());
 }
 
+async function replyMyTasks(psid, teacherId) {
+  const { data: pending } = await supabaseAdmin
+    .from("memo_submissions")
+    .select("id, status, memos!inner(title, reference_no, due_date, assigned_department)")
+    .eq("teacher_id", teacherId)
+    .neq("status", "SUBMITTED")
+    .limit(8);
+
+  if (!pending?.length) {
+    await sendText(psid, "You're all caught up! No pending memos or tasks.");
+    return;
+  }
+
+  const lines = pending.map((item, idx) => {
+    const tag = item.memos.assigned_department === "TASK" ? "[TASK]" : "[MEMO]";
+    return `${idx + 1}. ${tag} ${item.memos.title} (Due: ${item.memos.due_date})`;
+  });
+
+  const quickReplies = pending.slice(0, 4).map((item, idx) => ({
+    title: `Done #${idx + 1}`,
+    payload: `MARK_DONE:${item.id}`,
+  }));
+
+  await sendQuickReplies(
+    psid,
+    `Your pending tasks & memos:\n${lines.join("\n")}\n\nTap a button below to mark an item done:`,
+    quickReplies
+  );
+}
+
+async function replyMyCot(psid, teacherId) {
+  const today = todayManila();
+  const { data: rows } = await supabaseAdmin
+    .from("cot_schedules")
+    .select("scheduled_date, period_time, subject_grade, room, status")
+    .eq("teacher_id", teacherId)
+    .gte("scheduled_date", today)
+    .neq("status", "CANCELLED")
+    .order("scheduled_date")
+    .limit(6);
+
+  if (!rows?.length) {
+    await sendText(psid, "You have no upcoming COT observations scheduled.");
+    return;
+  }
+
+  const list = rows.map(
+    (c) =>
+      `• ${c.scheduled_date} (${c.period_time}) — ${c.subject_grade}${c.room ? `, ${c.room}` : ""} [${c.status}]`
+  );
+  await sendText(psid, `Your upcoming COT schedule:\n${list.join("\n")}`);
+}
+
+async function replyMyLeave(psid, teacherId) {
+  const { data: rows } = await supabaseAdmin
+    .from("leave_requests")
+    .select("leave_type, start_date, end_date, status")
+    .eq("teacher_id", teacherId)
+    .order("start_date", { ascending: false })
+    .limit(5);
+
+  if (!rows?.length) {
+    await sendText(psid, "You have no leave requests on record.");
+    return;
+  }
+
+  const list = rows.map((l) => {
+    const dates = l.end_date !== l.start_date ? `${l.start_date} to ${l.end_date}` : l.start_date;
+    return `• ${l.leave_type}: ${dates} [${l.status}]`;
+  });
+  await sendText(psid, `Your recent leave filings:\n${list.join("\n")}`);
+}
+
+async function replyMySubs(psid, teacherId) {
+  const today = todayManila();
+  const { data: rows, error } = await supabaseAdmin
+    .from("class_substitutions")
+    .select("sub_date, period_time, subject_grade, room, instructions, absent:absent_teacher_id(full_name)")
+    .eq("substitute_teacher_id", teacherId)
+    .gte("sub_date", today)
+    .order("sub_date")
+    .limit(6);
+
+  if (error || !rows?.length) {
+    await sendText(psid, "No upcoming class substitutions assigned to you.");
+    return;
+  }
+
+  const list = rows.map(
+    (s) =>
+      `• ${s.sub_date} (${s.period_time}) — ${s.subject_grade}${s.room ? `, ${s.room}` : ""}\n  Covering for: ${s.absent?.full_name || "Co-teacher"}${s.instructions ? `\n  Note: ${s.instructions}` : ""}`
+  );
+  await sendText(psid, `Your assigned class coverage:\n${list.join("\n")}`);
+}
+
 export default async function handler(req, res) {
   if (req.method === "GET") {
     const mode = req.query["hub.mode"];
@@ -35,10 +130,29 @@ export default async function handler(req, res) {
     const postbackPayload = event.postback?.payload;
     const quickReplyPayload = message?.quick_reply?.payload;
     const rawText = (message?.text || "").trim();
+    const lowerText = rawText.toLowerCase();
     const imageAttachment = message?.attachments?.find((a) => a.type === "image");
     const photoUrl = imageAttachment?.payload?.url || null;
 
     if (!psid) return res.status(200).send("NO_PSID");
+
+    // 1-tap complete for a task/memo from `my tasks`
+    if (quickReplyPayload?.startsWith("MARK_DONE:")) {
+      const subId = quickReplyPayload.replace("MARK_DONE:", "");
+      const { data: updated } = await supabaseAdmin
+        .from("memo_submissions")
+        .update({ status: "SUBMITTED", submitted_at: new Date().toISOString() })
+        .eq("id", subId)
+        .select("memos(title)")
+        .maybeSingle();
+
+      if (updated?.memos?.title) {
+        await sendText(psid, `Marked "${updated.memos.title}" as SUBMITTED. Thank you!`);
+      } else {
+        await sendText(psid, "Task updated! Type \"my tasks\" to view your remaining items.");
+      }
+      return res.status(200).send("EVENT_RECEIVED");
+    }
 
     if (quickReplyPayload === "CANCEL_ACTION") {
       await supabaseAdmin.from("bot_pending_actions").delete().eq("psid", psid);
@@ -133,9 +247,14 @@ export default async function handler(req, res) {
           .update({ messenger_psid: psid, messenger_link_code: null })
           .eq("id", profileByCode.id);
 
-        await sendText(
+        await sendQuickReplies(
           psid,
-          `Connected to SEER! Welcome, ${profileByCode.full_name}. You can now report repairs, file leave, book COT slots, or type "deadlines".`
+          `Connected to SEER! Welcome, ${profileByCode.full_name}.\n\nTry texting:\n• my tasks\n• my cot\n• my leave\n• my cover`,
+          [
+            { title: "My Tasks", payload: "CHECK_TASKS" },
+            { title: "My COT", payload: "CHECK_COT" },
+            { title: "My Leave", payload: "CHECK_LEAVE" },
+          ]
         );
         return res.status(200).send("EVENT_RECEIVED");
       }
@@ -152,37 +271,36 @@ export default async function handler(req, res) {
       return res.status(200).send("EVENT_RECEIVED");
     }
 
-    if (postbackPayload === "CHECK_DEADLINES" || rawText.toLowerCase() === "deadlines") {
-      const { data: pending } = await supabaseAdmin
-        .from("memo_submissions")
-        .select("status, memos(title, due_date)")
-        .eq("teacher_id", teacher.id)
-        .neq("status", "SUBMITTED");
-
-      if (!pending?.length) {
-        await sendText(psid, "You're all caught up! No pending memos.");
-      } else {
-        const list = pending
-          .map((item) => `• ${item.memos.title} (Due: ${item.memos.due_date})`)
-          .join("\n");
-        await sendText(psid, `Your pending submissions:\n${list}`);
-      }
+    // Direct self-service status commands (instant, zero Gemini cost)
+    if (
+      postbackPayload === "CHECK_DEADLINES" ||
+      quickReplyPayload === "CHECK_TASKS" ||
+      ["deadlines", "my tasks", "tasks", "my memos", "my deadlines"].includes(lowerText)
+    ) {
+      await replyMyTasks(psid, teacher.id);
       return res.status(200).send("EVENT_RECEIVED");
     }
 
+    if (quickReplyPayload === "CHECK_COT" || ["my cot", "cot", "cot schedule"].includes(lowerText)) {
+      await replyMyCot(psid, teacher.id);
+      return res.status(200).send("EVENT_RECEIVED");
+    }
+
+    if (quickReplyPayload === "CHECK_LEAVE" || ["my leave", "leave", "my leaves"].includes(lowerText)) {
+      await replyMyLeave(psid, teacher.id);
+      return res.status(200).send("EVENT_RECEIVED");
+    }
+
+    if (["my cover", "my subs", "my coverage", "coverage"].includes(lowerText)) {
+      await replyMySubs(psid, teacher.id);
+      return res.status(200).send("EVENT_RECEIVED");
+    }
+
+    // Fall back to Gemini AI natural-language parsing
     const parsed = await parseTeacherMessage(rawText || "Photo report", todayManila(), Boolean(photoUrl));
 
     if (parsed.intent === "check_deadlines") {
-      const { data: pending } = await supabaseAdmin
-        .from("memo_submissions")
-        .select("status, memos(title, due_date)")
-        .eq("teacher_id", teacher.id)
-        .neq("status", "SUBMITTED");
-
-      const reply = pending?.length
-        ? "Pending memos:\n" + pending.map((i) => `• ${i.memos.title} (Due: ${i.memos.due_date})`).join("\n")
-        : "You're all caught up! No pending memos.";
-      await sendText(psid, reply);
+      await replyMyTasks(psid, teacher.id);
       return res.status(200).send("EVENT_RECEIVED");
     }
 
@@ -276,8 +394,12 @@ export default async function handler(req, res) {
 
     await sendQuickReplies(
       psid,
-      "SEER can help with:\n• \"Filing sick leave tomorrow\"\n• \"Request COT Jan 15 8:30-9:30 G10 AP Rm 204\"\n• Send a photo + \"Room 204 broken fan\"\n• Type \"deadlines\" to check pending memos",
-      [{ title: "My Deadlines", payload: "CHECK_DEADLINES" }]
+      "SEER can help with:\n• \"my tasks\" — view & mark tasks done\n• \"my cot\" — check COT schedule\n• \"my leave\" — check leave filings\n• \"my cover\" — view class substitutions\n• \"Filing sick leave tomorrow\"\n• Send a photo + \"Room 204 broken fan\"",
+      [
+        { title: "My Tasks", payload: "CHECK_TASKS" },
+        { title: "My COT", payload: "CHECK_COT" },
+        { title: "My Leave", payload: "CHECK_LEAVE" },
+      ]
     );
     return res.status(200).send("EVENT_RECEIVED");
   } catch (err) {

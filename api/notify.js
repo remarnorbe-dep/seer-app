@@ -1,5 +1,15 @@
 import { supabaseAdmin } from "./_lib/supabase.js";
 import { sendUtilityTemplate } from "./_lib/messenger.js";
+import { buildSchoolDigestText } from "./cron-reminders.js";
+
+function todayManila() {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Manila",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+}
 
 export default async function handler(req, res) {
   if (req.method !== "POST") return res.sendStatus(405);
@@ -15,7 +25,7 @@ export default async function handler(req, res) {
 
   const { data: admin } = await supabaseAdmin
     .from("profiles")
-    .select("school_id, role, schools(name)")
+    .select("school_id, role, messenger_psid, schools(name)")
     .eq("id", user.id)
     .single();
 
@@ -34,7 +44,49 @@ export default async function handler(req, res) {
     due_date,
     assigned_department,
     reference_no,
+    sub_date,
+    period_time,
+    room,
+    subject_grade,
+    absent_name,
+    instructions,
   } = req.body || {};
+
+  // Manual trigger: Send Morning Principal Digest to the current School Head immediately
+  if (action === "send_digest") {
+    if (!admin.messenger_psid) {
+      return res.status(404).json({ error: "Link your Messenger account first in the Faculty tab." });
+    }
+    const today = todayManila();
+    const digestText = await buildSchoolDigestText(admin.school_id, today);
+    const r = await sendUtilityTemplate(admin.messenger_psid, "school_announcement_v2", [
+      admin.schools?.name || "School",
+      `Morning Digest (${today})`,
+      digestText,
+    ]);
+    return res.status(200).json({ ok: Boolean(r?.message_id), result: r });
+  }
+
+  // Notify a substitute teacher about class coverage assignment
+  if (action === "notify_substitution") {
+    const { data: subTeacher } = await supabaseAdmin
+      .from("profiles")
+      .select("full_name, messenger_psid, school_id")
+      .eq("id", teacher_id)
+      .single();
+
+    if (!subTeacher || subTeacher.school_id !== admin.school_id || !subTeacher.messenger_psid) {
+      return res.status(200).json({ ok: false, skipped: true });
+    }
+
+    const details = `Covering for ${absent_name || "co-teacher"} on ${sub_date} (${period_time}) — ${subject_grade}${room ? `, ${room}` : ""}. Instructions: ${instructions || "Check with office/department head."}`;
+    const r = await sendUtilityTemplate(subTeacher.messenger_psid, "school_announcement_v2", [
+      admin.schools?.name || "School",
+      `Class Coverage Assignment (${sub_date})`,
+      details,
+    ]);
+    return res.status(200).json({ ok: Boolean(r?.message_id), result: r });
+  }
 
   // Broadcast an announcement to all Messenger-linked, approved teachers in the admin's school
   if (action === "broadcast_announcement") {

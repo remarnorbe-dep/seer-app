@@ -5,6 +5,7 @@ import {
   ClipboardList,
   ListChecks,
   Calendar,
+  CalendarDays,
   UserX,
   Wrench,
   Megaphone,
@@ -25,9 +26,14 @@ import {
   ChevronDown,
   ChevronUp,
   UserPlus,
+  Pencil,
+  Trash2,
+  Ban,
+  ShieldCheck,
 } from "lucide-react";
 import AuthView from "./components/AuthView";
 import TodayView from "./components/TodayView";
+import CalendarView from "./components/CalendarView";
 import TeacherMultiSelect from "./components/TeacherMultiSelect";
 import {
   StatusBadge,
@@ -70,10 +76,14 @@ export default function App() {
   const [leaves, setLeaves] = useState([]);
   const [repairs, setRepairs] = useState([]);
   const [members, setMembers] = useState([]);
+  const [events, setEvents] = useState([]);
+  const [substitutions, setSubstitutions] = useState([]);
 
   // Modals & expanded checklists
-  const [modal, setModal] = useState(null); // memo | task | announcement | cot | leave | repair
+  const [modal, setModal] = useState(null); // memo | task | announcement | cot | leave | repair | event | sub
   const [expandedMemoId, setExpandedMemoId] = useState(null);
+  const [editing, setEditing] = useState(null); // { type, id }
+  const [confirmDelete, setConfirmDelete] = useState(null); // { label, table, id }
 
   // Forms
   const [memoForm, setMemoForm] = useState({
@@ -81,7 +91,7 @@ export default function App() {
     reference_no: "",
     description: "",
     due_date: todayManila(),
-    assign_mode: "ALL", // ALL | DEPARTMENT | TEACHERS
+    assign_mode: "ALL",
     assigned_department: "",
     teacher_ids: [],
     notify_messenger: true,
@@ -122,6 +132,26 @@ export default function App() {
     urgency: "NORMAL",
     photo_url: "",
   });
+  const [eventForm, setEventForm] = useState({
+    title: "",
+    category: "ACTIVITY",
+    event_date: todayManila(),
+    event_time: "",
+    location: "",
+    notes: "",
+  });
+  const [subForm, setSubForm] = useState({
+    leave_id: "",
+    absent_teacher_id: "",
+    absent_name: "",
+    sub_date: todayManila(),
+    period_time: DEFAULT_PERIODS[0],
+    subject_grade: "",
+    room: "",
+    substitute_teacher_id: "",
+    instructions: "",
+    notify_messenger: true,
+  });
 
   const isAdmin = profile?.role === "ADMIN";
   const today = todayManila();
@@ -134,10 +164,9 @@ export default function App() {
 
   function notify(type, message) {
     setToast({ type, message });
-    setTimeout(() => setToast(null), 3600);
+    setTimeout(() => setToast(null), 3800);
   }
 
-  // Prevents double clicks & double API calls on every async button
   async function withBusy(key, fn) {
     if (busy[key]) return;
     setBusy((prev) => ({ ...prev, [key]: true }));
@@ -150,6 +179,11 @@ export default function App() {
         return next;
       });
     }
+  }
+
+  function closeModal() {
+    setModal(null);
+    setEditing(null);
   }
 
   useEffect(() => {
@@ -184,7 +218,7 @@ export default function App() {
       setProfile(prof);
       if (!prof || !prof.approved) return;
 
-      const [m, s, a, c, l, r, mem] = await Promise.all([
+      const [m, s, a, c, l, r, mem, evRes, subRes] = await Promise.all([
         supabase.from("memos").select("*").order("due_date"),
         supabase.from("memo_submissions").select("*, profiles(full_name, department, messenger_psid)"),
         supabase
@@ -199,6 +233,11 @@ export default function App() {
           .order("start_date", { ascending: false }),
         supabase.from("repair_tickets").select("*, profiles(full_name)").order("created_at", { ascending: false }),
         supabase.from("profiles").select("*").order("approved", { ascending: true }).order("full_name"),
+        supabase.from("school_events").select("*").order("event_date"),
+        supabase
+          .from("class_substitutions")
+          .select("*, absent:absent_teacher_id(full_name), substitute:substitute_teacher_id(full_name, messenger_psid)")
+          .order("sub_date"),
       ]);
 
       setMemos(m.data || []);
@@ -208,6 +247,9 @@ export default function App() {
       setLeaves(l.data || []);
       setRepairs(r.data || []);
       setMembers(mem.data || []);
+      // Gracefully ignore missing optional tables before SQL migration is run
+      setEvents(evRes.error ? [] : evRes.data || []);
+      setSubstitutions(subRes.error ? [] : subRes.data || []);
     } catch (err) {
       notify("error", err.message || "Failed to load school data.");
     } finally {
@@ -237,6 +279,20 @@ export default function App() {
     }
   }
 
+  async function handleSendDigest() {
+    await withBusy("sendDigest", async () => {
+      const res = await sendMessengerAlert({ action: "send_digest" });
+      if (res.ok) {
+        notify("success", "Morning Principal Digest sent to your Messenger!");
+      } else {
+        notify(
+          "error",
+          res.data?.error || "Could not send digest. Link your Messenger account in Faculty first."
+        );
+      }
+    });
+  }
+
   function copyMemoForGC(memo) {
     const subs = submissions.filter((s) => s.memo_id === memo.id);
     const pendingNames = subs
@@ -259,7 +315,113 @@ export default function App() {
     notify("success", "Copied reminder for Messenger GC!");
   }
 
+  // ===== OPEN EDIT MODALS =====
+  function openEditMemo(m) {
+    setEditing({ type: m.assigned_department === "TASK" ? "task" : "memo", id: m.id });
+    if (m.assigned_department === "TASK") {
+      setTaskForm({
+        linked_memo_id: "",
+        title: m.title || "",
+        reference_no: m.reference_no || "",
+        description: m.description || "",
+        due_date: m.due_date || todayManila(),
+        teacher_ids: [],
+        notify_messenger: false,
+      });
+      setModal("task");
+    } else {
+      setMemoForm({
+        title: m.title || "",
+        reference_no: m.reference_no || "",
+        description: m.description || "",
+        due_date: m.due_date || todayManila(),
+        assign_mode: "ALL",
+        assigned_department: m.assigned_department || "",
+        teacher_ids: [],
+        notify_messenger: false,
+      });
+      setModal("memo");
+    }
+  }
+
+  function openEditAnnouncement(a) {
+    setEditing({ type: "announcement", id: a.id });
+    setAnnForm({
+      title: a.title || "",
+      body: a.body || "",
+      category: a.category || "GENERAL",
+      pinned: Boolean(a.pinned),
+      broadcast: false,
+    });
+    setModal("announcement");
+  }
+
+  function openEditCot(c) {
+    setEditing({ type: "cot", id: c.id });
+    setCotForm({
+      quarter: c.quarter || "Q3 SY 2026-2027",
+      scheduled_date: c.scheduled_date || todayManila(),
+      period_time: c.period_time || schoolPeriods[0],
+      subject_grade: c.subject_grade || "",
+      room: c.room || "",
+    });
+    setModal("cot");
+  }
+
+  function openEditLeave(l) {
+    setEditing({ type: "leave", id: l.id });
+    setLeaveForm({
+      leave_type: l.leave_type || "SL",
+      start_date: l.start_date || todayManila(),
+      end_date: l.end_date || todayManila(),
+      coverage_note: l.coverage_note || "",
+      reason: l.reason || "",
+    });
+    setModal("leave");
+  }
+
+  function openEditRepair(r) {
+    setEditing({ type: "repair", id: r.id });
+    setRepairForm({
+      room: r.room || "",
+      description: r.description || "",
+      urgency: r.urgency || "NORMAL",
+      photo_url: r.photo_url || "",
+    });
+    setModal("repair");
+  }
+
+  function openAddEventModal(date) {
+    setEditing(null);
+    setEventForm({
+      title: "",
+      category: "ACTIVITY",
+      event_date: date || todayManila(),
+      event_time: "",
+      location: "",
+      notes: "",
+    });
+    setModal("event");
+  }
+
+  function openPlanCoverageModal(leave) {
+    setSubForm({
+      leave_id: leave.id,
+      absent_teacher_id: leave.teacher_id,
+      absent_name: leave.profiles?.full_name || "Teacher",
+      sub_date: leave.start_date || todayManila(),
+      period_time: schoolPeriods[0],
+      subject_grade: "",
+      room: "",
+      substitute_teacher_id: "",
+      instructions: leave.coverage_note || "",
+      notify_messenger: true,
+    });
+    setModal("sub");
+  }
+
   function openAssignTaskFromMemo(memo) {
+    setEditing(null);
     setTaskForm({
       linked_memo_id: memo.id,
       title: "",
@@ -272,16 +434,50 @@ export default function App() {
     setModal("task");
   }
 
+  // ===== DELETE CONFIRMATION HANDLER =====
+  async function executeDelete() {
+    if (!confirmDelete) return;
+    await withBusy("confirmDelete", async () => {
+      const { table, id, label } = confirmDelete;
+      const { error } = await supabase.from(table).delete().eq("id", id);
+      if (error) {
+        notify("error", error.message);
+        return;
+      }
+      setConfirmDelete(null);
+      notify("success", `Deleted ${label}.`);
+      await loadData();
+    });
+  }
+
   // ===== FORM SUBMISSIONS =====
 
-  async function handleCreateMemo(e) {
+  async function handleCreateOrEditMemo(e) {
     e.preventDefault();
-    if (memoForm.assign_mode === "TEACHERS" && memoForm.teacher_ids.length === 0) {
+    const isEdit = editing?.type === "memo";
+    if (!isEdit && memoForm.assign_mode === "TEACHERS" && memoForm.teacher_ids.length === 0) {
       return notify("error", "Please select at least one teacher.");
     }
 
     await withBusy("createMemo", async () => {
       try {
+        if (isEdit) {
+          const { error } = await supabase
+            .from("memos")
+            .update({
+              title: memoForm.title.trim(),
+              reference_no: memoForm.reference_no.trim() || null,
+              description: memoForm.description.trim() || null,
+              due_date: memoForm.due_date,
+            })
+            .eq("id", editing.id);
+          if (error) throw error;
+          closeModal();
+          notify("success", "Memo updated!");
+          await loadData();
+          return;
+        }
+
         const deptValue =
           memoForm.assign_mode === "ALL"
             ? "ALL"
@@ -352,7 +548,7 @@ export default function App() {
           teacher_ids: [],
           notify_messenger: true,
         });
-        setModal(null);
+        closeModal();
         notify("success", `Memo created for ${targets.length} teacher(s).${messengerMsg}`);
         await loadData();
       } catch (err) {
@@ -361,15 +557,34 @@ export default function App() {
     });
   }
 
-  async function handleAssignTask(e) {
+  async function handleAssignOrEditTask(e) {
     e.preventDefault();
-    if (taskForm.teacher_ids.length === 0) {
+    const isEdit = editing?.type === "task";
+    if (!isEdit && taskForm.teacher_ids.length === 0) {
       return notify("error", "Please select at least one teacher using the checkboxes.");
     }
 
     await withBusy("createTask", async () => {
       try {
         const refLabel = taskForm.reference_no.trim() || null;
+
+        if (isEdit) {
+          const { error } = await supabase
+            .from("memos")
+            .update({
+              title: taskForm.title.trim(),
+              reference_no: refLabel,
+              description: taskForm.description.trim() || null,
+              due_date: taskForm.due_date,
+            })
+            .eq("id", editing.id);
+          if (error) throw error;
+          closeModal();
+          notify("success", "Task updated!");
+          await loadData();
+          return;
+        }
+
         const { data: created, error } = await supabase
           .from("memos")
           .insert({
@@ -423,7 +638,7 @@ export default function App() {
           teacher_ids: [],
           notify_messenger: true,
         });
-        setModal(null);
+        closeModal();
         setTab("tasks");
         notify("success", `Task assigned to ${targets.length} teacher(s)!${messengerMsg}`);
         await loadData();
@@ -433,10 +648,28 @@ export default function App() {
     });
   }
 
-  async function handleCreateAnnouncement(e) {
+  async function handleCreateOrEditAnnouncement(e) {
     e.preventDefault();
+    const isEdit = editing?.type === "announcement";
     await withBusy("createAnnouncement", async () => {
       try {
+        if (isEdit) {
+          const { error } = await supabase
+            .from("announcements")
+            .update({
+              title: annForm.title.trim(),
+              body: annForm.body.trim(),
+              category: annForm.category,
+              pinned: annForm.pinned,
+            })
+            .eq("id", editing.id);
+          if (error) throw error;
+          closeModal();
+          notify("success", "Notice updated!");
+          await loadData();
+          return;
+        }
+
         const { error } = await supabase.from("announcements").insert({
           school_id: profile.school_id,
           created_by: profile.id,
@@ -460,8 +693,8 @@ export default function App() {
         }
 
         setAnnForm({ title: "", body: "", category: "GENERAL", pinned: false, broadcast: false });
-        setModal(null);
-        notify("success", `Announcement posted!${broadcastMsg}`);
+        closeModal();
+        notify("success", `Notice posted!${broadcastMsg}`);
         await loadData();
       } catch (err) {
         notify("error", err.message);
@@ -469,18 +702,30 @@ export default function App() {
     });
   }
 
-  async function handleCreateCot(e) {
+  async function handleCreateOrEditCot(e) {
     e.preventDefault();
+    const isEdit = editing?.type === "cot";
     await withBusy("createCot", async () => {
       try {
-        const { error } = await supabase.from("cot_schedules").insert({
-          school_id: profile.school_id,
-          teacher_id: profile.id,
+        const payload = {
           quarter: cotForm.quarter.trim(),
           scheduled_date: cotForm.scheduled_date,
           period_time: cotForm.period_time,
           subject_grade: cotForm.subject_grade.trim(),
           room: cotForm.room.trim() || null,
+        };
+        if (isEdit) {
+          const { error } = await supabase.from("cot_schedules").update(payload).eq("id", editing.id);
+          if (error) throw error;
+          closeModal();
+          notify("success", "COT schedule updated!");
+          await loadData();
+          return;
+        }
+        const { error } = await supabase.from("cot_schedules").insert({
+          ...payload,
+          school_id: profile.school_id,
+          teacher_id: profile.id,
           status: "REQUESTED",
         });
         if (error) throw error;
@@ -491,7 +736,7 @@ export default function App() {
           subject_grade: "",
           room: "",
         });
-        setModal(null);
+        closeModal();
         notify("success", "COT schedule request submitted!");
         await loadData();
       } catch (err) {
@@ -500,20 +745,32 @@ export default function App() {
     });
   }
 
-  async function handleCreateLeave(e) {
+  async function handleCreateOrEditLeave(e) {
     e.preventDefault();
+    const isEdit = editing?.type === "leave";
     await withBusy("createLeave", async () => {
       try {
         const endDate =
           leaveForm.end_date >= leaveForm.start_date ? leaveForm.end_date : leaveForm.start_date;
-        const { error } = await supabase.from("leave_requests").insert({
-          school_id: profile.school_id,
-          teacher_id: profile.id,
+        const payload = {
           leave_type: leaveForm.leave_type,
           start_date: leaveForm.start_date,
           end_date: endDate,
           coverage_note: leaveForm.coverage_note.trim() || null,
           reason: leaveForm.reason.trim() || null,
+        };
+        if (isEdit) {
+          const { error } = await supabase.from("leave_requests").update(payload).eq("id", editing.id);
+          if (error) throw error;
+          closeModal();
+          notify("success", "Leave filing updated!");
+          await loadData();
+          return;
+        }
+        const { error } = await supabase.from("leave_requests").insert({
+          ...payload,
+          school_id: profile.school_id,
+          teacher_id: profile.id,
           status: "FILED",
         });
         if (error) throw error;
@@ -524,7 +781,7 @@ export default function App() {
           coverage_note: "",
           reason: "",
         });
-        setModal(null);
+        closeModal();
         notify("success", "Leave request filed!");
         await loadData();
       } catch (err) {
@@ -533,22 +790,34 @@ export default function App() {
     });
   }
 
-  async function handleCreateRepair(e) {
+  async function handleCreateOrEditRepair(e) {
     e.preventDefault();
+    const isEdit = editing?.type === "repair";
     await withBusy("createRepair", async () => {
       try {
-        const { error } = await supabase.from("repair_tickets").insert({
-          school_id: profile.school_id,
-          reported_by: profile.id,
+        const payload = {
           room: repairForm.room.trim(),
           description: repairForm.description.trim(),
           urgency: repairForm.urgency,
           photo_url: repairForm.photo_url.trim() || null,
+        };
+        if (isEdit) {
+          const { error } = await supabase.from("repair_tickets").update(payload).eq("id", editing.id);
+          if (error) throw error;
+          closeModal();
+          notify("success", "Repair ticket updated!");
+          await loadData();
+          return;
+        }
+        const { error } = await supabase.from("repair_tickets").insert({
+          ...payload,
+          school_id: profile.school_id,
+          reported_by: profile.id,
           status: "REPORTED",
         });
         if (error) throw error;
         setRepairForm({ room: "", description: "", urgency: "NORMAL", photo_url: "" });
-        setModal(null);
+        closeModal();
         notify("success", "Repair ticket logged!");
         await loadData();
       } catch (err) {
@@ -557,7 +826,100 @@ export default function App() {
     });
   }
 
-  // ===== STATUS ACTIONS (ALL DOUBLE-CLICK PROTECTED) =====
+  async function handleCreateEvent(e) {
+    e.preventDefault();
+    await withBusy("createEvent", async () => {
+      const { error } = await supabase.from("school_events").insert({
+        school_id: profile.school_id,
+        created_by: profile.id,
+        title: eventForm.title.trim(),
+        category: eventForm.category,
+        event_date: eventForm.event_date,
+        event_time: eventForm.event_time.trim() || null,
+        location: eventForm.location.trim() || null,
+        notes: eventForm.notes.trim() || null,
+      });
+      if (error) {
+        notify("error", error.message);
+        return;
+      }
+      closeModal();
+      notify("success", "Event added to School Calendar!");
+      await loadData();
+    });
+  }
+
+  async function handleDeleteEvent(eventId) {
+    await withBusy(`del_ev_${eventId}`, async () => {
+      const { error } = await supabase.from("school_events").delete().eq("id", eventId);
+      if (error) return notify("error", error.message);
+      notify("success", "Event removed.");
+      await loadData();
+    });
+  }
+
+  async function handleAssignSubstitution(e) {
+    e.preventDefault();
+    if (!subForm.substitute_teacher_id) {
+      return notify("error", "Please pick a substitute teacher.");
+    }
+    await withBusy("createSub", async () => {
+      const { error } = await supabase.from("class_substitutions").insert({
+        school_id: profile.school_id,
+        leave_id: subForm.leave_id,
+        absent_teacher_id: subForm.absent_teacher_id,
+        substitute_teacher_id: subForm.substitute_teacher_id,
+        sub_date: subForm.sub_date,
+        period_time: subForm.period_time,
+        subject_grade: subForm.subject_grade.trim(),
+        room: subForm.room.trim() || null,
+        instructions: subForm.instructions.trim() || null,
+      });
+      if (error) {
+        notify("error", error.message);
+        return;
+      }
+
+      let msg = "";
+      if (subForm.notify_messenger) {
+        const res = await sendMessengerAlert({
+          action: "notify_substitution",
+          teacher_id: subForm.substitute_teacher_id,
+          absent_name: subForm.absent_name,
+          sub_date: subForm.sub_date,
+          period_time: subForm.period_time,
+          subject_grade: subForm.subject_grade.trim(),
+          room: subForm.room.trim() || undefined,
+          instructions: subForm.instructions.trim() || undefined,
+        });
+        if (res.ok) msg = " Substitute notified on Messenger!";
+        else if (res.data?.skipped) msg = " (Substitute isn't linked to Messenger yet.)";
+      }
+
+      closeModal();
+      notify("success", `Class coverage saved!${msg}`);
+      await loadData();
+    });
+  }
+
+  async function handleResendSubstitutionAlert(sub) {
+    await withBusy(`resub_${sub.id}`, async () => {
+      const res = await sendMessengerAlert({
+        action: "notify_substitution",
+        teacher_id: sub.substitute_teacher_id,
+        absent_name: sub.absent?.full_name || "co-teacher",
+        sub_date: sub.sub_date,
+        period_time: sub.period_time,
+        subject_grade: sub.subject_grade,
+        room: sub.room || undefined,
+        instructions: sub.instructions || undefined,
+      });
+      if (res.ok) notify("success", `Sent Messenger alert to ${sub.substitute?.full_name}!`);
+      else notify("info", "Substitute teacher isn't linked to Messenger yet.");
+    });
+  }
+
+  // ===== STATUS ACTIONS =====
 
   async function updateCotStatus(cot, status) {
     await withBusy(`cot_${cot.id}_${status}`, async () => {
@@ -658,6 +1020,18 @@ export default function App() {
     });
   }
 
+  async function togglePinAnnouncement(a) {
+    await withBusy(`pin_${a.id}`, async () => {
+      const { error } = await supabase
+        .from("announcements")
+        .update({ pinned: !a.pinned })
+        .eq("id", a.id);
+      if (error) return notify("error", error.message);
+      notify("success", a.pinned ? "Notice unpinned." : "Notice pinned to Today dashboard!");
+      await loadData();
+    });
+  }
+
   async function updateRepairStatus(repair, status) {
     await withBusy(`repair_${repair.id}_${status}`, async () => {
       const { error } = await supabase.from("repair_tickets").update({ status }).eq("id", repair.id);
@@ -695,7 +1069,10 @@ export default function App() {
           action={
             isAdmin && (
               <ActionButton
-                onClick={() => setModal(isTaskMode ? "task" : "memo")}
+                onClick={() => {
+                  setEditing(null);
+                  setModal(isTaskMode ? "task" : "memo");
+                }}
                 icon={Plus}
                 className="px-4 py-2 rounded-xl text-xs"
               >
@@ -760,7 +1137,6 @@ export default function App() {
                   </p>
                 )}
 
-                {/* Assignee Avatar Row */}
                 <div className="flex items-center justify-between pt-1">
                   <div className="flex items-center gap-2">
                     {subs.length === 0 ? (
@@ -795,21 +1171,20 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Card Action Footer */}
               <div className="px-4 py-3 bg-slate-50/80 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 flex-wrap">
                   {isAdmin && subs.length > 0 && (
                     <button
                       onClick={() => setExpandedMemoId(isExpanded ? null : m.id)}
-                      className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:bg-blue-50 px-2.5 py-1.5 rounded-lg transition cursor-pointer"
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:bg-blue-50 px-2 py-1.5 rounded-lg transition cursor-pointer"
                     >
                       {isExpanded ? (
                         <>
-                          <ChevronUp className="w-3.5 h-3.5" /> Hide List
+                          <ChevronUp className="w-3.5 h-3.5" /> Hide
                         </>
                       ) : (
                         <>
-                          <ChevronDown className="w-3.5 h-3.5" /> Teachers ({subs.length})
+                          <ChevronDown className="w-3.5 h-3.5" /> List ({subs.length})
                         </>
                       )}
                     </button>
@@ -829,25 +1204,46 @@ export default function App() {
                   {!isAdmin && mySub?.status === "SUBMITTED" && <StatusBadge value="SUBMITTED" />}
                 </div>
 
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1">
                   {isAdmin && !isTaskMode && (
                     <button
                       onClick={() => openAssignTaskFromMemo(m)}
-                      className="inline-flex items-center gap-1 text-xs font-semibold text-violet-700 bg-violet-50 hover:bg-violet-100 border border-violet-200/70 px-2.5 py-1.5 rounded-lg transition cursor-pointer"
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-violet-700 bg-violet-50 hover:bg-violet-100 border border-violet-200/70 px-2 py-1.5 rounded-lg transition cursor-pointer"
+                      title="Assign specific task linked to this memo"
                     >
-                      <UserPlus className="w-3.5 h-3.5" /> Assign Task
+                      <UserPlus className="w-3.5 h-3.5" /> Task
                     </button>
                   )}
                   <button
                     onClick={() => copyMemoForGC(m)}
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 px-2.5 py-1.5 rounded-lg transition cursor-pointer"
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 px-2 py-1.5 rounded-lg transition cursor-pointer"
+                    title="Copy reminder for GC"
                   >
-                    <Copy className="w-3.5 h-3.5" /> GC
+                    <Copy className="w-3 h-3" /> GC
                   </button>
+                  {isAdmin && (
+                    <>
+                      <button
+                        onClick={() => openEditMemo(m)}
+                        className="p-1.5 rounded-lg text-slate-500 hover:text-blue-700 hover:bg-blue-50 transition cursor-pointer"
+                        title="Edit"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        onClick={() =>
+                          setConfirmDelete({ table: "memos", id: m.id, label: `"${m.title}"` })
+                        }
+                        className="p-1.5 rounded-lg text-slate-500 hover:text-rose-700 hover:bg-rose-50 transition cursor-pointer"
+                        title="Delete"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
 
-              {/* Expandable Checklist for Admin */}
               {isAdmin && isExpanded && (
                 <div className="border-t border-slate-200 bg-white p-4 space-y-2 animate-fade-in">
                   {subs.map((sub) => (
@@ -961,6 +1357,7 @@ export default function App() {
 
   const tabs = [
     { id: "today", label: "Today", icon: Bell },
+    { id: "calendar", label: "Calendar", icon: CalendarDays },
     { id: "memos", label: "Memos", icon: ClipboardList, badge: regularMemos.length },
     { id: "tasks", label: "Tasks", icon: ListChecks, badge: assignedTasks.length },
     { id: "announcements", label: "Notices", icon: Megaphone },
@@ -1030,7 +1427,7 @@ export default function App() {
           </div>
         </div>
 
-        {/* Modern Pill Navigation Tabs */}
+        {/* Pill Navigation Tabs */}
         <div className="max-w-6xl mx-auto px-4 pb-2.5 flex gap-1.5 overflow-x-auto no-scrollbar">
           {tabs.map(({ id, label, icon: Icon, badge }) => (
             <button
@@ -1070,9 +1467,29 @@ export default function App() {
             leaves={leaves}
             repairs={repairs}
             announcements={announcements}
+            busy={busy}
+            onSendDigest={handleSendDigest}
             onNavigate={setTab}
-            onOpenModal={setModal}
+            onOpenModal={(type) => {
+              setEditing(null);
+              setModal(type);
+            }}
             onCopyMemoGC={copyMemoForGC}
+          />
+        )}
+
+        {/* CALENDAR TAB */}
+        {tab === "calendar" && (
+          <CalendarView
+            isAdmin={isAdmin}
+            memos={memos}
+            cots={cots}
+            leaves={leaves}
+            events={events}
+            substitutions={substitutions}
+            busy={busy}
+            onAddEvent={openAddEventModal}
+            onDeleteEvent={handleDeleteEvent}
           />
         )}
 
@@ -1091,14 +1508,20 @@ export default function App() {
                   <ActionButton
                     variant="softBlue"
                     icon={ListChecks}
-                    onClick={() => setModal("task")}
+                    onClick={() => {
+                      setEditing(null);
+                      setModal("task");
+                    }}
                     className="px-3.5 py-2 rounded-xl text-xs"
                   >
                     Assign Task
                   </ActionButton>
                   <ActionButton
                     icon={Plus}
-                    onClick={() => setModal("memo")}
+                    onClick={() => {
+                      setEditing(null);
+                      setModal("memo");
+                    }}
                     className="px-4 py-2 rounded-xl text-xs"
                   >
                     Create Memo
@@ -1125,6 +1548,7 @@ export default function App() {
                 <ActionButton
                   icon={ListChecks}
                   onClick={() => {
+                    setEditing(null);
                     setTaskForm({
                       linked_memo_id: "",
                       title: "",
@@ -1159,7 +1583,10 @@ export default function App() {
               {isAdmin && (
                 <ActionButton
                   icon={Plus}
-                  onClick={() => setModal("announcement")}
+                  onClick={() => {
+                    setEditing(null);
+                    setModal("announcement");
+                  }}
                   className="px-4 py-2 rounded-xl text-xs"
                 >
                   Post Notice
@@ -1194,10 +1621,10 @@ export default function App() {
                     <p className="text-xs text-slate-600 whitespace-pre-line leading-relaxed">
                       {a.body}
                     </p>
-                    <div className="pt-2.5 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-400">
-                      <div className="flex items-center gap-1.5">
+                    <div className="pt-2.5 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-400 gap-2">
+                      <div className="flex items-center gap-1.5 min-w-0">
                         <Avatar name={a.profiles?.full_name || "SH"} size="xs" />
-                        <span>
+                        <span className="truncate">
                           {a.profiles?.full_name || "School Head"} •{" "}
                           {new Date(a.created_at).toLocaleDateString("en-PH", {
                             month: "short",
@@ -1205,17 +1632,55 @@ export default function App() {
                           })}
                         </span>
                       </div>
-                      <button
-                        onClick={() => {
-                          navigator.clipboard.writeText(
-                            `[SEER] ${a.category}: ${a.title}\n\n${a.body}`
-                          );
-                          notify("success", "Copied notice for Messenger GC!");
-                        }}
-                        className="inline-flex items-center gap-1 text-slate-600 hover:text-blue-700 font-semibold cursor-pointer"
-                      >
-                        <Copy className="w-3 h-3" /> Copy
-                      </button>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          onClick={() => {
+                            navigator.clipboard.writeText(
+                              `[SEER] ${a.category}: ${a.title}\n\n${a.body}`
+                            );
+                            notify("success", "Copied notice for Messenger GC!");
+                          }}
+                          className="inline-flex items-center gap-1 text-slate-600 hover:text-blue-700 font-semibold px-2 py-1 rounded-lg hover:bg-slate-100 cursor-pointer"
+                        >
+                          <Copy className="w-3 h-3" /> Copy
+                        </button>
+                        {isAdmin && (
+                          <>
+                            <button
+                              disabled={Boolean(busy[`pin_${a.id}`])}
+                              onClick={() => togglePinAnnouncement(a)}
+                              title={a.pinned ? "Unpin" : "Pin to Today"}
+                              className={`p-1.5 rounded-lg transition cursor-pointer ${
+                                a.pinned
+                                  ? "text-blue-700 bg-blue-50"
+                                  : "text-slate-500 hover:text-blue-700 hover:bg-blue-50"
+                              }`}
+                            >
+                              <Pin className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              onClick={() => openEditAnnouncement(a)}
+                              title="Edit"
+                              className="p-1.5 rounded-lg text-slate-500 hover:text-blue-700 hover:bg-blue-50 cursor-pointer"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              onClick={() =>
+                                setConfirmDelete({
+                                  table: "announcements",
+                                  id: a.id,
+                                  label: `notice "${a.title}"`,
+                                })
+                              }
+                              title="Delete"
+                              className="p-1.5 rounded-lg text-slate-500 hover:text-rose-700 hover:bg-rose-50 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </>
+                        )}
+                      </div>
                     </div>
                   </div>
                 ))}
@@ -1236,7 +1701,10 @@ export default function App() {
               </div>
               <ActionButton
                 icon={Plus}
-                onClick={() => setModal("cot")}
+                onClick={() => {
+                  setEditing(null);
+                  setModal("cot");
+                }}
                 className="px-4 py-2 rounded-xl text-xs"
               >
                 Request COT Slot
@@ -1256,6 +1724,8 @@ export default function App() {
                   const conflict =
                     c.status !== "CANCELLED" &&
                     cotSlotCounts[`${c.scheduled_date}|${c.period_time}`] > 1;
+                  const canModify = isAdmin || c.teacher_id === profile?.id;
+
                   return (
                     <div
                       key={c.id}
@@ -1264,6 +1734,8 @@ export default function App() {
                           ? "border-amber-300 border-l-amber-500 bg-amber-50/20"
                           : c.status === "CONFIRMED"
                           ? "border-slate-200/80 border-l-emerald-500"
+                          : c.status === "CANCELLED"
+                          ? "border-slate-200/80 border-l-rose-400 opacity-75"
                           : c.status === "REQUESTED"
                           ? "border-slate-200/80 border-l-amber-400"
                           : "border-slate-200/80 border-l-slate-300"
@@ -1303,9 +1775,48 @@ export default function App() {
                         </div>
                       </div>
 
-                      {isAdmin && (c.status === "REQUESTED" || c.status === "CONFIRMED") && (
-                        <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
-                          {c.status === "REQUESTED" && (
+                      <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 flex-wrap">
+                        <div className="flex items-center gap-1">
+                          {canModify && (
+                            <>
+                              <button
+                                onClick={() => openEditCot(c)}
+                                title="Edit COT"
+                                className="p-1.5 rounded-lg text-slate-500 hover:text-blue-700 hover:bg-blue-50 cursor-pointer"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                              {c.status !== "CANCELLED" && c.status !== "COMPLETED" && (
+                                <ActionButton
+                                  variant="soft"
+                                  icon={Ban}
+                                  loading={Boolean(busy[`cot_${c.id}_CANCELLED`])}
+                                  onClick={() => updateCotStatus(c, "CANCELLED")}
+                                  title="Cancel COT"
+                                  className="px-2 py-1 rounded-lg text-[11px] text-rose-700 hover:bg-rose-50"
+                                >
+                                  Cancel
+                                </ActionButton>
+                              )}
+                              <button
+                                onClick={() =>
+                                  setConfirmDelete({
+                                    table: "cot_schedules",
+                                    id: c.id,
+                                    label: `COT for ${c.profiles?.full_name || "Teacher"} (${c.scheduled_date})`,
+                                  })
+                                }
+                                title="Delete COT"
+                                className="p-1.5 rounded-lg text-slate-500 hover:text-rose-700 hover:bg-rose-50 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-1.5">
+                          {isAdmin && c.status === "REQUESTED" && (
                             <>
                               <ActionButton
                                 variant="success"
@@ -1329,7 +1840,7 @@ export default function App() {
                               </ActionButton>
                             </>
                           )}
-                          {c.status === "CONFIRMED" && (
+                          {isAdmin && c.status === "CONFIRMED" && (
                             <ActionButton
                               variant="dark"
                               loading={Boolean(busy[`cot_${c.id}_COMPLETED`])}
@@ -1341,7 +1852,7 @@ export default function App() {
                             </ActionButton>
                           )}
                         </div>
-                      )}
+                      </div>
                     </div>
                   );
                 })}
@@ -1350,19 +1861,24 @@ export default function App() {
           </div>
         )}
 
-        {/* LEAVE BOARD TAB */}
+        {/* LEAVE BOARD & CLASS COVERAGE TAB */}
         {tab === "leave" && (
           <div className="space-y-4 animate-fade-in">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="text-lg font-extrabold text-slate-900">Leave Filing &amp; Board</h2>
+                <h2 className="text-lg font-extrabold text-slate-900">
+                  Leave Board &amp; Class Coverage
+                </h2>
                 <p className="text-xs text-slate-500">
-                  Private details stay inside SEER and are excluded from Messenger alerts.
+                  Assign substitute teachers per period and alert them automatically on Messenger.
                 </p>
               </div>
               <ActionButton
                 icon={Plus}
-                onClick={() => setModal("leave")}
+                onClick={() => {
+                  setEditing(null);
+                  setModal("leave");
+                }}
                 className="px-4 py-2 rounded-xl text-xs"
               >
                 File Leave
@@ -1406,6 +1922,9 @@ export default function App() {
               <div className="grid md:grid-cols-2 gap-3.5">
                 {leaves.map((l) => {
                   const isToday = l.start_date <= today && l.end_date >= today;
+                  const canModify = isAdmin || l.teacher_id === profile?.id;
+                  const leaveSubs = substitutions.filter((s) => s.leave_id === l.id);
+
                   return (
                     <div
                       key={l.id}
@@ -1443,30 +1962,120 @@ export default function App() {
                         </div>
                       </div>
 
-                      {isAdmin && l.status === "FILED" && (
-                        <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
-                          <ActionButton
-                            variant="primary"
-                            loading={Boolean(busy[`leave_${l.id}_ACKNOWLEDGED`])}
-                            disabled={Boolean(busy[`leave_${l.id}_RETURNED`])}
-                            loadingText="Acknowledging..."
-                            onClick={() => updateLeaveStatus(l, "ACKNOWLEDGED")}
-                            className="px-3 py-1.5 rounded-xl text-xs"
-                          >
-                            Acknowledge
-                          </ActionButton>
-                          <ActionButton
-                            variant="danger"
-                            loading={Boolean(busy[`leave_${l.id}_RETURNED`])}
-                            disabled={Boolean(busy[`leave_${l.id}_ACKNOWLEDGED`])}
-                            loadingText="Returning..."
-                            onClick={() => updateLeaveStatus(l, "RETURNED")}
-                            className="px-3 py-1.5 rounded-xl text-xs"
-                          >
-                            Return
-                          </ActionButton>
+                      {/* Assigned Class Substitutions */}
+                      {leaveSubs.length > 0 && (
+                        <div className="bg-teal-50/70 border border-teal-200/70 rounded-xl p-2.5 space-y-1.5">
+                          <p className="text-[10px] font-extrabold uppercase tracking-wider text-teal-800 flex items-center gap-1">
+                            <ShieldCheck className="w-3 h-3" /> Assigned Coverage ({leaveSubs.length})
+                          </p>
+                          {leaveSubs.map((s) => (
+                            <div
+                              key={s.id}
+                              className="bg-white rounded-lg px-2.5 py-1.5 border border-teal-100 flex items-center justify-between gap-2 text-[11px]"
+                            >
+                              <div className="min-w-0">
+                                <p className="font-bold text-slate-800 truncate">
+                                  {s.substitute?.full_name || "Substitute"} • {s.period_time}
+                                </p>
+                                <p className="text-slate-500 truncate">
+                                  {s.subject_grade}
+                                  {s.room ? ` (${s.room})` : ""}
+                                  {s.instructions ? ` — ${s.instructions}` : ""}
+                                </p>
+                              </div>
+                              {isAdmin && (
+                                <div className="flex items-center gap-1 shrink-0">
+                                  {s.substitute?.messenger_psid && (
+                                    <ActionButton
+                                      variant="softBlue"
+                                      icon={Send}
+                                      loading={Boolean(busy[`resub_${s.id}`])}
+                                      onClick={() => handleResendSubstitutionAlert(s)}
+                                      title="Resend Messenger alert"
+                                      className="p-1 rounded-md"
+                                    />
+                                  )}
+                                  <button
+                                    onClick={() =>
+                                      setConfirmDelete({
+                                        table: "class_substitutions",
+                                        id: s.id,
+                                        label: `coverage (${s.period_time})`,
+                                      })
+                                    }
+                                    className="p-1 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                                    title="Remove coverage"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          ))}
                         </div>
                       )}
+
+                      <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 flex-wrap">
+                        <div className="flex items-center gap-1">
+                          {isAdmin && (
+                            <button
+                              onClick={() => openPlanCoverageModal(l)}
+                              className="inline-flex items-center gap-1 text-[11px] font-bold text-teal-700 bg-teal-50 hover:bg-teal-100 border border-teal-200/80 px-2.5 py-1 rounded-lg cursor-pointer"
+                            >
+                              <UserPlus className="w-3 h-3" /> Plan Coverage
+                            </button>
+                          )}
+                          {canModify && (
+                            <>
+                              <button
+                                onClick={() => openEditLeave(l)}
+                                title="Edit leave"
+                                className="p-1.5 rounded-lg text-slate-500 hover:text-blue-700 hover:bg-blue-50 cursor-pointer"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                onClick={() =>
+                                  setConfirmDelete({
+                                    table: "leave_requests",
+                                    id: l.id,
+                                    label: `leave filing (${l.start_date})`,
+                                  })
+                                }
+                                title="Delete leave"
+                                className="p-1.5 rounded-lg text-slate-500 hover:text-rose-700 hover:bg-rose-50 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </>
+                          )}
+                        </div>
+
+                        {isAdmin && l.status === "FILED" && (
+                          <div className="flex items-center gap-1.5">
+                            <ActionButton
+                              variant="primary"
+                              loading={Boolean(busy[`leave_${l.id}_ACKNOWLEDGED`])}
+                              disabled={Boolean(busy[`leave_${l.id}_RETURNED`])}
+                              loadingText="Acknowledging..."
+                              onClick={() => updateLeaveStatus(l, "ACKNOWLEDGED")}
+                              className="px-3 py-1.5 rounded-xl text-xs"
+                            >
+                              Acknowledge
+                            </ActionButton>
+                            <ActionButton
+                              variant="danger"
+                              loading={Boolean(busy[`leave_${l.id}_RETURNED`])}
+                              disabled={Boolean(busy[`leave_${l.id}_ACKNOWLEDGED`])}
+                              loadingText="Returning..."
+                              onClick={() => updateLeaveStatus(l, "RETURNED")}
+                              className="px-3 py-1.5 rounded-xl text-xs"
+                            >
+                              Return
+                            </ActionButton>
+                          </div>
+                        )}
+                      </div>
                     </div>
                   );
                 })}
@@ -1487,7 +2096,10 @@ export default function App() {
               </div>
               <ActionButton
                 icon={Plus}
-                onClick={() => setModal("repair")}
+                onClick={() => {
+                  setEditing(null);
+                  setModal("repair");
+                }}
                 className="px-4 py-2 rounded-xl text-xs"
               >
                 Report Repair
@@ -1542,32 +2154,61 @@ export default function App() {
                       </div>
                     </div>
 
-                    {isAdmin && r.status !== "FIXED" && (
-                      <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
-                        {r.status === "REPORTED" && (
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                      <div className="flex items-center gap-1">
+                        {isAdmin && (
+                          <>
+                            <button
+                              onClick={() => openEditRepair(r)}
+                              className="p-1.5 rounded-lg text-slate-500 hover:text-blue-700 hover:bg-blue-50 cursor-pointer"
+                              title="Edit"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              onClick={() =>
+                                setConfirmDelete({
+                                  table: "repair_tickets",
+                                  id: r.id,
+                                  label: `repair ticket (${r.room})`,
+                                })
+                              }
+                              className="p-1.5 rounded-lg text-slate-500 hover:text-rose-700 hover:bg-rose-50 cursor-pointer"
+                              title="Delete"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </>
+                        )}
+                      </div>
+
+                      {isAdmin && r.status !== "FIXED" && (
+                        <div className="flex items-center gap-1.5">
+                          {r.status === "REPORTED" && (
+                            <ActionButton
+                              variant="primary"
+                              loading={Boolean(busy[`repair_${r.id}_ONGOING`])}
+                              disabled={Boolean(busy[`repair_${r.id}_FIXED`])}
+                              loadingText="Starting..."
+                              onClick={() => updateRepairStatus(r, "ONGOING")}
+                              className="px-3 py-1.5 rounded-xl text-xs"
+                            >
+                              Start
+                            </ActionButton>
+                          )}
                           <ActionButton
-                            variant="primary"
-                            loading={Boolean(busy[`repair_${r.id}_ONGOING`])}
-                            disabled={Boolean(busy[`repair_${r.id}_FIXED`])}
-                            loadingText="Starting..."
-                            onClick={() => updateRepairStatus(r, "ONGOING")}
+                            variant="success"
+                            loading={Boolean(busy[`repair_${r.id}_FIXED`])}
+                            disabled={Boolean(busy[`repair_${r.id}_ONGOING`])}
+                            loadingText="Saving..."
+                            onClick={() => updateRepairStatus(r, "FIXED")}
                             className="px-3 py-1.5 rounded-xl text-xs"
                           >
-                            Start Repair
+                            Mark Fixed
                           </ActionButton>
-                        )}
-                        <ActionButton
-                          variant="success"
-                          loading={Boolean(busy[`repair_${r.id}_FIXED`])}
-                          disabled={Boolean(busy[`repair_${r.id}_ONGOING`])}
-                          loadingText="Saving..."
-                          onClick={() => updateRepairStatus(r, "FIXED")}
-                          className="px-3 py-1.5 rounded-xl text-xs"
-                        >
-                          Mark Fixed
-                        </ActionButton>
-                      </div>
-                    )}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 ))}
               </div>
@@ -1578,7 +2219,6 @@ export default function App() {
         {/* MEMBERS / JOIN CODE / LINK CODE TAB */}
         {tab === "members" && (
           <div className="space-y-5 animate-fade-in">
-            {/* Personal Messenger Link Card */}
             <div className="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="flex items-start gap-3">
                 <div className="p-2.5 rounded-xl bg-blue-50 text-blue-700 shrink-0">
@@ -1588,7 +2228,11 @@ export default function App() {
                   <h3 className="text-sm font-bold text-slate-900">Your Messenger Bot Connection</h3>
                   {profile?.messenger_psid ? (
                     <p className="text-xs text-emerald-700 font-semibold mt-0.5">
-                      Connected to SEER Bot — you receive instant task, memo, COT &amp; leave alerts.
+                      Connected to SEER Bot — try texting{" "}
+                      <code className="bg-emerald-50 px-1 rounded">my tasks</code>,{" "}
+                      <code className="bg-emerald-50 px-1 rounded">my cot</code>,{" "}
+                      <code className="bg-emerald-50 px-1 rounded">my leave</code>, or{" "}
+                      <code className="bg-emerald-50 px-1 rounded">my cover</code>.
                     </p>
                   ) : (
                     <p className="text-xs text-slate-600 mt-0.5">
@@ -1636,7 +2280,6 @@ export default function App() {
 
             {isAdmin && (
               <>
-                {/* School Join Code Card */}
                 <div className="bg-gradient-to-r from-blue-700 via-indigo-700 to-slate-900 rounded-3xl p-5 sm:p-6 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-md">
                   <div>
                     <p className="text-[11px] font-bold uppercase tracking-wider text-blue-200">
@@ -1660,7 +2303,6 @@ export default function App() {
                   </button>
                 </div>
 
-                {/* Pending Approvals */}
                 {pendingMembers.length > 0 && (
                   <section className="bg-amber-50 border border-amber-200 rounded-2xl p-4 space-y-3">
                     <h3 className="text-sm font-bold text-amber-900">
@@ -1706,7 +2348,6 @@ export default function App() {
                   </section>
                 )}
 
-                {/* Modern Faculty Roster Cards */}
                 <section className="space-y-3">
                   <h3 className="text-sm font-bold text-slate-900 px-1">
                     Faculty Directory ({members.length})
@@ -1802,14 +2443,51 @@ export default function App() {
 
       {/* ===== MODALS ===== */}
 
-      {/* Create Memo Modal (supports ALL, Department, or Specific Teachers!) */}
+      {/* Confirm Delete Modal */}
+      <Modal
+        open={Boolean(confirmDelete)}
+        title="Confirm Delete"
+        subtitle="This action permanently removes the record from SEER."
+        onClose={() => !busy.confirmDelete && setConfirmDelete(null)}
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-slate-700">
+            Are you sure you want to delete{" "}
+            <strong className="text-slate-900">{confirmDelete?.label}</strong>?
+          </p>
+          <div className="flex justify-end gap-2">
+            <button
+              disabled={Boolean(busy.confirmDelete)}
+              onClick={() => setConfirmDelete(null)}
+              className="px-4 py-2 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
+            >
+              Cancel
+            </button>
+            <ActionButton
+              variant="danger"
+              loading={Boolean(busy.confirmDelete)}
+              loadingText="Deleting..."
+              onClick={executeDelete}
+              className="px-4 py-2 rounded-xl text-xs bg-rose-600 hover:bg-rose-700 text-white border-0"
+            >
+              Yes, Delete
+            </ActionButton>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Create / Edit Memo Modal */}
       <Modal
         open={modal === "memo"}
-        title="Create Memo / Compliance Item"
-        subtitle="Assign to everyone, a department, or specific teachers mentioned in the memo."
-        onClose={() => !busy.createMemo && setModal(null)}
+        title={editing?.type === "memo" ? "Edit Memo" : "Create Memo / Compliance Item"}
+        subtitle={
+          editing?.type === "memo"
+            ? "Update memo details and deadline."
+            : "Assign to everyone, a department, or specific teachers mentioned in the memo."
+        }
+        onClose={() => !busy.createMemo && closeModal()}
       >
-        <form onSubmit={handleCreateMemo} className="space-y-3.5 text-sm">
+        <form onSubmit={handleCreateOrEditMemo} className="space-y-3.5 text-sm">
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">Title</label>
             <input
@@ -1844,52 +2522,53 @@ export default function App() {
             </div>
           </div>
 
-          {/* Target Assignment Mode */}
-          <div className="space-y-2">
-            <label className="block text-xs font-semibold text-slate-700">Assign Memo To</label>
-            <div className="grid grid-cols-3 gap-1.5 bg-slate-100 p-1 rounded-xl">
-              {[
-                { id: "ALL", label: "All Teachers" },
-                { id: "DEPARTMENT", label: "Department" },
-                { id: "TEACHERS", label: "Specific" },
-              ].map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setMemoForm({ ...memoForm, assign_mode: opt.id })}
-                  className={`py-1.5 px-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                    memoForm.assign_mode === opt.id
-                      ? "bg-white text-blue-700 shadow-xs"
-                      : "text-slate-600 hover:text-slate-900"
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </div>
+          {editing?.type !== "memo" && (
+            <>
+              <div className="space-y-2">
+                <label className="block text-xs font-semibold text-slate-700">Assign Memo To</label>
+                <div className="grid grid-cols-3 gap-1.5 bg-slate-100 p-1 rounded-xl">
+                  {[
+                    { id: "ALL", label: "All Teachers" },
+                    { id: "DEPARTMENT", label: "Department" },
+                    { id: "TEACHERS", label: "Specific" },
+                  ].map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setMemoForm({ ...memoForm, assign_mode: opt.id })}
+                      className={`py-1.5 px-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                        memoForm.assign_mode === opt.id
+                          ? "bg-white text-blue-700 shadow-xs"
+                          : "text-slate-600 hover:text-slate-900"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
 
-          {memoForm.assign_mode === "DEPARTMENT" && (
-            <div>
-              <input
-                required
-                className="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs"
-                placeholder="Department name (e.g., Araling Panlipunan)"
-                value={memoForm.assigned_department}
-                onChange={(e) =>
-                  setMemoForm({ ...memoForm, assigned_department: e.target.value })
-                }
-              />
-            </div>
-          )}
+              {memoForm.assign_mode === "DEPARTMENT" && (
+                <input
+                  required
+                  className="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs"
+                  placeholder="Department name (e.g., Araling Panlipunan)"
+                  value={memoForm.assigned_department}
+                  onChange={(e) =>
+                    setMemoForm({ ...memoForm, assigned_department: e.target.value })
+                  }
+                />
+              )}
 
-          {memoForm.assign_mode === "TEACHERS" && (
-            <TeacherMultiSelect
-              teachers={approvedMembers}
-              selectedIds={memoForm.teacher_ids}
-              onChange={(ids) => setMemoForm({ ...memoForm, teacher_ids: ids })}
-              label="Teachers Mentioned in Memo"
-            />
+              {memoForm.assign_mode === "TEACHERS" && (
+                <TeacherMultiSelect
+                  teachers={approvedMembers}
+                  selectedIds={memoForm.teacher_ids}
+                  onChange={(ids) => setMemoForm({ ...memoForm, teacher_ids: ids })}
+                  label="Teachers Mentioned in Memo"
+                />
+              )}
+            </>
           )}
 
           <div>
@@ -1905,61 +2584,71 @@ export default function App() {
             />
           </div>
 
-          <label className="flex items-center gap-2 text-xs text-slate-700 bg-blue-50/70 border border-blue-100 px-3 py-2.5 rounded-xl cursor-pointer">
-            <input
-              type="checkbox"
-              checked={memoForm.notify_messenger}
-              onChange={(e) => setMemoForm({ ...memoForm, notify_messenger: e.target.checked })}
-              className="rounded border-slate-300 text-blue-700"
-            />
-            <span>Notify assigned teachers on Messenger immediately</span>
-          </label>
+          {editing?.type !== "memo" && (
+            <label className="flex items-center gap-2 text-xs text-slate-700 bg-blue-50/70 border border-blue-100 px-3 py-2.5 rounded-xl cursor-pointer">
+              <input
+                type="checkbox"
+                checked={memoForm.notify_messenger}
+                onChange={(e) => setMemoForm({ ...memoForm, notify_messenger: e.target.checked })}
+                className="rounded border-slate-300 text-blue-700"
+              />
+              <span>Notify assigned teachers on Messenger immediately</span>
+            </label>
+          )}
 
           <ActionButton
             type="submit"
             loading={Boolean(busy.createMemo)}
-            loadingText="Saving & notifying..."
+            loadingText={editing?.type === "memo" ? "Updating..." : "Saving & notifying..."}
             className="w-full py-2.5 rounded-xl text-sm"
           >
-            Save Memo
+            {editing?.type === "memo" ? "Update Memo" : "Save Memo"}
           </ActionButton>
         </form>
       </Modal>
 
-      {/* Assign Task to Teacher Modal */}
+      {/* Assign / Edit Task Modal */}
       <Modal
         open={modal === "task"}
-        title="Assign Task to Teacher"
-        subtitle="Check specific teachers, link an optional memo, and alert them on Messenger."
-        onClose={() => !busy.createTask && setModal(null)}
+        title={editing?.type === "task" ? "Edit Assigned Task" : "Assign Task to Teacher"}
+        subtitle={
+          editing?.type === "task"
+            ? "Update task details and deadline."
+            : "Check specific teachers, link an optional memo, and alert them on Messenger."
+        }
+        onClose={() => !busy.createTask && closeModal()}
       >
-        <form onSubmit={handleAssignTask} className="space-y-3.5 text-sm">
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Link to Memo (optional)
-            </label>
-            <select
-              className="w-full border border-slate-300 rounded-xl px-3 py-2 bg-white text-xs"
-              value={taskForm.linked_memo_id}
-              onChange={(e) => {
-                const picked = regularMemos.find((m) => m.id === e.target.value);
-                setTaskForm({
-                  ...taskForm,
-                  linked_memo_id: e.target.value,
-                  reference_no: picked ? picked.reference_no || picked.title : taskForm.reference_no,
-                  due_date: picked ? picked.due_date : taskForm.due_date,
-                });
-              }}
-            >
-              <option value="">— No linked memo (standalone task) —</option>
-              {regularMemos.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.title}
-                  {m.reference_no ? ` (${m.reference_no})` : ""}
-                </option>
-              ))}
-            </select>
-          </div>
+        <form onSubmit={handleAssignOrEditTask} className="space-y-3.5 text-sm">
+          {editing?.type !== "task" && (
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Link to Memo (optional)
+              </label>
+              <select
+                className="w-full border border-slate-300 rounded-xl px-3 py-2 bg-white text-xs"
+                value={taskForm.linked_memo_id}
+                onChange={(e) => {
+                  const picked = regularMemos.find((m) => m.id === e.target.value);
+                  setTaskForm({
+                    ...taskForm,
+                    linked_memo_id: e.target.value,
+                    reference_no: picked
+                      ? picked.reference_no || picked.title
+                      : taskForm.reference_no,
+                    due_date: picked ? picked.due_date : taskForm.due_date,
+                  });
+                }}
+              >
+                <option value="">— No linked memo (standalone task) —</option>
+                {regularMemos.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.title}
+                    {m.reference_no ? ` (${m.reference_no})` : ""}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">Task Title</label>
@@ -1996,12 +2685,14 @@ export default function App() {
             </div>
           </div>
 
-          <TeacherMultiSelect
-            teachers={approvedMembers}
-            selectedIds={taskForm.teacher_ids}
-            onChange={(ids) => setTaskForm({ ...taskForm, teacher_ids: ids })}
-            label="Assign To (Check Teachers)"
-          />
+          {editing?.type !== "task" && (
+            <TeacherMultiSelect
+              teachers={approvedMembers}
+              selectedIds={taskForm.teacher_ids}
+              onChange={(ids) => setTaskForm({ ...taskForm, teacher_ids: ids })}
+              label="Assign To (Check Teachers)"
+            />
+          )}
 
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -2016,35 +2707,241 @@ export default function App() {
             />
           </div>
 
-          <label className="flex items-center gap-2 text-xs text-slate-700 bg-violet-50 border border-violet-100 px-3 py-2.5 rounded-xl cursor-pointer">
-            <input
-              type="checkbox"
-              checked={taskForm.notify_messenger}
-              onChange={(e) => setTaskForm({ ...taskForm, notify_messenger: e.target.checked })}
-              className="rounded border-slate-300 text-violet-700"
-            />
-            <span>Notify checked teachers on Messenger immediately</span>
-          </label>
+          {editing?.type !== "task" && (
+            <label className="flex items-center gap-2 text-xs text-slate-700 bg-violet-50 border border-violet-100 px-3 py-2.5 rounded-xl cursor-pointer">
+              <input
+                type="checkbox"
+                checked={taskForm.notify_messenger}
+                onChange={(e) => setTaskForm({ ...taskForm, notify_messenger: e.target.checked })}
+                className="rounded border-slate-300 text-violet-700"
+              />
+              <span>Notify checked teachers on Messenger immediately</span>
+            </label>
+          )}
 
           <ActionButton
             type="submit"
             loading={Boolean(busy.createTask)}
-            loadingText="Assigning & notifying..."
+            loadingText={editing?.type === "task" ? "Updating..." : "Assigning & notifying..."}
             className="w-full py-2.5 rounded-xl text-sm bg-violet-700 hover:bg-violet-800"
           >
-            Assign Task &amp; Notify
+            {editing?.type === "task" ? "Update Task" : "Assign Task & Notify"}
           </ActionButton>
         </form>
       </Modal>
 
-      {/* Post Announcement Modal */}
+      {/* Add Calendar Event Modal */}
+      <Modal
+        open={modal === "event"}
+        title="Add School Calendar Event"
+        subtitle="Exams, faculty meetings, school activities, or local holidays."
+        onClose={() => !busy.createEvent && closeModal()}
+      >
+        <form onSubmit={handleCreateEvent} className="space-y-3.5 text-sm">
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">Event Title</label>
+            <input
+              required
+              className="w-full border border-slate-300 rounded-xl px-3 py-2"
+              placeholder="e.g., Q3 Periodical Exam"
+              value={eventForm.title}
+              onChange={(e) => setEventForm({ ...eventForm, title: e.target.value })}
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Date</label>
+              <input
+                type="date"
+                required
+                className="w-full border border-slate-300 rounded-xl px-3 py-2"
+                value={eventForm.event_date}
+                onChange={(e) => setEventForm({ ...eventForm, event_date: e.target.value })}
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Category</label>
+              <select
+                className="w-full border border-slate-300 rounded-xl px-3 py-2 bg-white"
+                value={eventForm.category}
+                onChange={(e) => setEventForm({ ...eventForm, category: e.target.value })}
+              >
+                <option value="ACTIVITY">School Activity</option>
+                <option value="EXAM">Exam</option>
+                <option value="MEETING">Meeting</option>
+                <option value="HOLIDAY">Local Holiday</option>
+              </select>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Time (optional)
+              </label>
+              <input
+                className="w-full border border-slate-300 rounded-xl px-3 py-2"
+                placeholder="e.g., 1:00 PM"
+                value={eventForm.event_time}
+                onChange={(e) => setEventForm({ ...eventForm, event_time: e.target.value })}
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Location (optional)
+              </label>
+              <input
+                className="w-full border border-slate-300 rounded-xl px-3 py-2"
+                placeholder="e.g., Covered Court"
+                value={eventForm.location}
+                onChange={(e) => setEventForm({ ...eventForm, location: e.target.value })}
+              />
+            </div>
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Notes (optional)
+            </label>
+            <textarea
+              rows={2}
+              className="w-full border border-slate-300 rounded-xl px-3 py-2"
+              value={eventForm.notes}
+              onChange={(e) => setEventForm({ ...eventForm, notes: e.target.value })}
+            />
+          </div>
+          <ActionButton
+            type="submit"
+            loading={Boolean(busy.createEvent)}
+            loadingText="Saving..."
+            className="w-full py-2.5 rounded-xl text-sm"
+          >
+            Add to Calendar
+          </ActionButton>
+        </form>
+      </Modal>
+
+      {/* Plan Class Substitution / Coverage Modal */}
+      <Modal
+        open={modal === "sub"}
+        title={`Plan Coverage for ${subForm.absent_name}`}
+        subtitle="Pick a substitute teacher for an affected period and alert them on Messenger."
+        onClose={() => !busy.createSub && closeModal()}
+      >
+        <form onSubmit={handleAssignSubstitution} className="space-y-3.5 text-sm">
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Date</label>
+              <input
+                type="date"
+                required
+                className="w-full border border-slate-300 rounded-xl px-3 py-2"
+                value={subForm.sub_date}
+                onChange={(e) => setSubForm({ ...subForm, sub_date: e.target.value })}
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Period</label>
+              <select
+                className="w-full border border-slate-300 rounded-xl px-3 py-2 bg-white"
+                value={subForm.period_time}
+                onChange={(e) => setSubForm({ ...subForm, period_time: e.target.value })}
+              >
+                {schoolPeriods.map((p) => (
+                  <option key={p} value={p}>
+                    {p}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Class / Subject
+              </label>
+              <input
+                required
+                className="w-full border border-slate-300 rounded-xl px-3 py-2"
+                placeholder="e.g., Grade 10 AP"
+                value={subForm.subject_grade}
+                onChange={(e) => setSubForm({ ...subForm, subject_grade: e.target.value })}
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Room</label>
+              <input
+                className="w-full border border-slate-300 rounded-xl px-3 py-2"
+                placeholder="e.g., Room 204"
+                value={subForm.room}
+                onChange={(e) => setSubForm({ ...subForm, room: e.target.value })}
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Substitute Teacher
+            </label>
+            <select
+              required
+              className="w-full border border-slate-300 rounded-xl px-3 py-2 bg-white text-xs"
+              value={subForm.substitute_teacher_id}
+              onChange={(e) => setSubForm({ ...subForm, substitute_teacher_id: e.target.value })}
+            >
+              <option value="">— Select teacher —</option>
+              {approvedMembers
+                .filter((m) => m.id !== subForm.absent_teacher_id)
+                .map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.full_name} {m.department ? `(${m.department})` : ""}{" "}
+                    {m.messenger_psid ? "• Bot Linked" : ""}
+                  </option>
+                ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Lesson Instructions / Seatwork Note
+            </label>
+            <textarea
+              rows={2}
+              className="w-full border border-slate-300 rounded-xl px-3 py-2"
+              placeholder="e.g., Answer Activity 3 on page 42; collect outputs at end of period."
+              value={subForm.instructions}
+              onChange={(e) => setSubForm({ ...subForm, instructions: e.target.value })}
+            />
+          </div>
+
+          <label className="flex items-center gap-2 text-xs text-slate-700 bg-teal-50 border border-teal-100 px-3 py-2.5 rounded-xl cursor-pointer">
+            <input
+              type="checkbox"
+              checked={subForm.notify_messenger}
+              onChange={(e) => setSubForm({ ...subForm, notify_messenger: e.target.checked })}
+              className="rounded border-slate-300 text-teal-700"
+            />
+            <span>Send immediate Messenger alert with room, time &amp; instructions</span>
+          </label>
+
+          <ActionButton
+            type="submit"
+            loading={Boolean(busy.createSub)}
+            loadingText="Assigning & notifying..."
+            className="w-full py-2.5 rounded-xl text-sm bg-teal-700 hover:bg-teal-800"
+          >
+            Assign Coverage
+          </ActionButton>
+        </form>
+      </Modal>
+
+      {/* Post / Edit Announcement Modal */}
       <Modal
         open={modal === "announcement"}
-        title="Post School Notice"
+        title={editing?.type === "announcement" ? "Edit School Notice" : "Post School Notice"}
         subtitle="Pin important notices or broadcast to Messenger-linked teachers."
-        onClose={() => !busy.createAnnouncement && setModal(null)}
+        onClose={() => !busy.createAnnouncement && closeModal()}
       >
-        <form onSubmit={handleCreateAnnouncement} className="space-y-3.5 text-sm">
+        <form onSubmit={handleCreateOrEditAnnouncement} className="space-y-3.5 text-sm">
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">Title</label>
             <input
@@ -2087,33 +2984,35 @@ export default function App() {
             />
             Pin to the Today dashboard
           </label>
-          <label className="flex items-center gap-2 text-xs text-slate-700 bg-blue-50/70 border border-blue-100 px-3 py-2.5 rounded-xl cursor-pointer">
-            <input
-              type="checkbox"
-              checked={annForm.broadcast}
-              onChange={(e) => setAnnForm({ ...annForm, broadcast: e.target.checked })}
-            />
-            Also broadcast via Messenger to linked teachers
-          </label>
+          {editing?.type !== "announcement" && (
+            <label className="flex items-center gap-2 text-xs text-slate-700 bg-blue-50/70 border border-blue-100 px-3 py-2.5 rounded-xl cursor-pointer">
+              <input
+                type="checkbox"
+                checked={annForm.broadcast}
+                onChange={(e) => setAnnForm({ ...annForm, broadcast: e.target.checked })}
+              />
+              Also broadcast via Messenger to linked teachers
+            </label>
+          )}
           <ActionButton
             type="submit"
             loading={Boolean(busy.createAnnouncement)}
-            loadingText="Posting..."
+            loadingText="Saving..."
             className="w-full py-2.5 rounded-xl text-sm"
           >
-            Post Notice
+            {editing?.type === "announcement" ? "Update Notice" : "Post Notice"}
           </ActionButton>
         </form>
       </Modal>
 
-      {/* Request COT Modal */}
+      {/* Request / Edit COT Modal */}
       <Modal
         open={modal === "cot"}
-        title="Request COT Observation Slot"
+        title={editing?.type === "cot" ? "Edit COT Schedule" : "Request COT Observation Slot"}
         subtitle="Your school head will confirm or suggest another schedule."
-        onClose={() => !busy.createCot && setModal(null)}
+        onClose={() => !busy.createCot && closeModal()}
       >
-        <form onSubmit={handleCreateCot} className="space-y-3.5 text-sm">
+        <form onSubmit={handleCreateOrEditCot} className="space-y-3.5 text-sm">
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">Date</label>
@@ -2174,22 +3073,22 @@ export default function App() {
           <ActionButton
             type="submit"
             loading={Boolean(busy.createCot)}
-            loadingText="Submitting..."
+            loadingText="Saving..."
             className="w-full py-2.5 rounded-xl text-sm"
           >
-            Submit COT Request
+            {editing?.type === "cot" ? "Update COT" : "Submit COT Request"}
           </ActionButton>
         </form>
       </Modal>
 
-      {/* File Leave Modal */}
+      {/* File / Edit Leave Modal */}
       <Modal
         open={modal === "leave"}
-        title="File Leave Request"
+        title={editing?.type === "leave" ? "Edit Leave Filing" : "File Leave Request"}
         subtitle="Leave details stay inside SEER and are not included in Messenger alerts."
-        onClose={() => !busy.createLeave && setModal(null)}
+        onClose={() => !busy.createLeave && closeModal()}
       >
-        <form onSubmit={handleCreateLeave} className="space-y-3.5 text-sm">
+        <form onSubmit={handleCreateOrEditLeave} className="space-y-3.5 text-sm">
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">Leave Type</label>
             <select
@@ -2252,22 +3151,22 @@ export default function App() {
           <ActionButton
             type="submit"
             loading={Boolean(busy.createLeave)}
-            loadingText="Submitting..."
+            loadingText="Saving..."
             className="w-full py-2.5 rounded-xl text-sm"
           >
-            Submit Leave Filing
+            {editing?.type === "leave" ? "Update Leave" : "Submit Leave Filing"}
           </ActionButton>
         </form>
       </Modal>
 
-      {/* Report Repair Modal */}
+      {/* Report / Edit Repair Modal */}
       <Modal
         open={modal === "repair"}
-        title="Report Facility Repair"
+        title={editing?.type === "repair" ? "Edit Repair Ticket" : "Report Facility Repair"}
         subtitle="Log a broken classroom item or equipment issue."
-        onClose={() => !busy.createRepair && setModal(null)}
+        onClose={() => !busy.createRepair && closeModal()}
       >
-        <form onSubmit={handleCreateRepair} className="space-y-3.5 text-sm">
+        <form onSubmit={handleCreateOrEditRepair} className="space-y-3.5 text-sm">
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">Room / Area</label>
@@ -2317,10 +3216,10 @@ export default function App() {
           <ActionButton
             type="submit"
             loading={Boolean(busy.createRepair)}
-            loadingText="Submitting..."
+            loadingText="Saving..."
             className="w-full py-2.5 rounded-xl text-sm"
           >
-            Submit Ticket
+            {editing?.type === "repair" ? "Update Ticket" : "Submit Ticket"}
           </ActionButton>
         </form>
       </Modal>
