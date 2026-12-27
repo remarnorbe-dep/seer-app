@@ -67,6 +67,62 @@ const DEFAULT_PERIODS = [
 ];
 const DEFAULT_LEAVE_TYPES = ["SL", "VL", "OB", "SERVICE_CREDIT", "EMERGENCY"];
 
+const MEMO_TEMPLATES = [
+  {
+    id: "deadline",
+    label: "Compliance Item",
+    requiresDeadline: true,
+    dateLabel: "Due Date",
+    titlePlaceholder: "e.g., Monthly SF2 Report",
+    descriptionTemplate: "",
+  },
+  {
+    id: "info",
+    label: "For Info Only",
+    requiresDeadline: false,
+    dateLabel: "Due Date",
+    titlePlaceholder: "e.g., Dissemination of DepEd Advisory",
+    descriptionTemplate:
+      "For information and guidance of all concerned.\nKey Details:\nReference / Link:",
+  },
+  {
+    id: "meeting",
+    label: "Meeting / Assembly",
+    requiresDeadline: true,
+    dateLabel: "Meeting Date",
+    titlePlaceholder: "e.g., Monthly Faculty Meeting",
+    descriptionTemplate:
+      "Date & Time:\nVenue / Online Link:\nAgenda:\nRequired Attendees:\nMaterials to Bring:",
+  },
+  {
+    id: "training",
+    label: "Training / INSET",
+    requiresDeadline: true,
+    dateLabel: "Event Date",
+    titlePlaceholder: "e.g., School-Based INSET / LAC Session",
+    descriptionTemplate:
+      "Topic / Title:\nSchedule & Time:\nVenue:\nParticipants:\nExpected Output:",
+  },
+  {
+    id: "urgent",
+    label: "Urgent Notice",
+    requiresDeadline: false,
+    dateLabel: "Target Date",
+    titlePlaceholder: "e.g., Urgent Advisory / Class Suspension",
+    descriptionTemplate:
+      "Action Needed:\nEffective Date / Time:\nContact Person:",
+  },
+  {
+    id: "submission",
+    label: "Document / Report",
+    requiresDeadline: true,
+    dateLabel: "Submission Due",
+    titlePlaceholder: "e.g., Q2 MPS / IPCRF Submission",
+    descriptionTemplate:
+      "Required Document / Form:\nFormat (Hard Copy / Soft Copy):\nSubmit To:\nSubmission Link:",
+  },
+];
+
 export default function App() {
   const [session, setSession] = useState(null);
   const [authReady, setAuthReady] = useState(false);
@@ -98,6 +154,8 @@ export default function App() {
 
   // Forms
   const [memoForm, setMemoForm] = useState({
+    template_id: "deadline",
+    has_deadline: true,
     title: "",
     reference_no: "",
     description: "",
@@ -324,9 +382,23 @@ export default function App() {
 
     const text = `[SEER] ${isTask ? "ASSIGNED TASK" : "MEMO REMINDER"}: ${memo.title}${
       memo.reference_no ? ` (${memo.reference_no})` : ""
-    }\nDue Date: ${formatDate(memo.due_date)}${namesBlock}`;
+    }\nDue Date: ${memo.due_date ? formatDate(memo.due_date) : "None (For Info)"}${namesBlock}`;
     navigator.clipboard.writeText(text);
     notify("success", "Copied reminder for Messenger GC!");
+  }
+
+  function applyMemoTemplate(tpl) {
+    const knownBoilerplates = new Set(MEMO_TEMPLATES.map((t) => t.descriptionTemplate));
+    setMemoForm((prev) => {
+      const keepDesc = prev.description.trim() && !knownBoilerplates.has(prev.description);
+      return {
+        ...prev,
+        template_id: tpl.id,
+        has_deadline: tpl.requiresDeadline,
+        due_date: tpl.requiresDeadline ? prev.due_date || todayManila() : "",
+        description: keepDesc ? prev.description : tpl.descriptionTemplate,
+      };
+    });
   }
 
   // ===== OPEN EDIT MODALS =====
@@ -345,10 +417,12 @@ export default function App() {
       setModal("task");
     } else {
       setMemoForm({
+        template_id: m.due_date ? "deadline" : "info",
+        has_deadline: Boolean(m.due_date),
         title: m.title || "",
         reference_no: m.reference_no || "",
         description: m.description || "",
-        due_date: m.due_date || todayManila(),
+        due_date: m.due_date || "",
         assign_mode: "ALL",
         assigned_department: m.assigned_department || "",
         teacher_ids: [],
@@ -482,7 +556,7 @@ export default function App() {
               title: memoForm.title.trim(),
               reference_no: memoForm.reference_no.trim() || null,
               description: memoForm.description.trim() || null,
-              due_date: memoForm.due_date,
+              due_date: memoForm.has_deadline && memoForm.due_date ? memoForm.due_date : null,
             })
             .eq("id", editing.id);
           if (error) throw error;
@@ -499,6 +573,8 @@ export default function App() {
             ? memoForm.assigned_department.trim() || "ALL"
             : "SELECTED";
 
+        const dueDateValue = memoForm.has_deadline && memoForm.due_date ? memoForm.due_date : null;
+
         const { data: created, error } = await supabase
           .from("memos")
           .insert({
@@ -507,7 +583,7 @@ export default function App() {
             title: memoForm.title.trim(),
             reference_no: memoForm.reference_no.trim() || null,
             description: memoForm.description.trim() || null,
-            due_date: memoForm.due_date,
+            due_date: dueDateValue,
             assigned_department: deptValue,
           })
           .select()
@@ -543,7 +619,7 @@ export default function App() {
             action: "broadcast_memo",
             title: memoForm.title.trim(),
             reference_no: memoForm.reference_no.trim() || undefined,
-            due_date: memoForm.due_date,
+            due_date: dueDateValue || "For Info (No deadline)",
             assigned_department: deptValue === "ALL" ? "ALL" : deptValue,
             teacher_ids: targets.map((t) => t.id),
           });
@@ -553,6 +629,8 @@ export default function App() {
         }
 
         setMemoForm({
+          template_id: "deadline",
+          has_deadline: true,
           title: "",
           reference_no: "",
           description: "",
@@ -962,6 +1040,8 @@ export default function App() {
     setMpsOpen(false);
     setEditing(null);
     setMemoForm({
+      template_id: "submission",
+      has_deadline: Boolean(due_date),
       title,
       reference_no: "",
       description,
@@ -1226,7 +1306,15 @@ export default function App() {
                           •{" "}
                         </>
                       ) : null}
-                      Due <span className="font-semibold text-slate-700">{formatDate(m.due_date)}</span>
+                      {m.due_date ? (
+                        <>
+                          Due <span className="font-semibold text-slate-700">{formatDate(m.due_date)}</span>
+                        </>
+                      ) : (
+                        <span className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-sky-50 text-sky-700 border border-sky-200">
+                          For Info • No deadline
+                        </span>
+                      )}
                     </p>
                   </div>
                   <ProgressRing pct={pct} size={50} stroke={4.5} />
@@ -2720,17 +2808,50 @@ export default function App() {
         subtitle={
           editing?.type === "memo"
             ? "Update memo details and deadline."
-            : "Assign to everyone, a department, or specific teachers mentioned in the memo."
+            : "Pick a template (with or without a deadline) and assign to everyone, a department, or specific teachers."
         }
         onClose={() => !busy.createMemo && closeModal()}
       >
         <form onSubmit={handleCreateOrEditMemo} className="space-y-3.5 text-sm">
+          {editing?.type !== "memo" && (
+            <div className="space-y-1.5">
+              <label className="block text-xs font-semibold text-slate-700">
+                Memo Template
+              </label>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                {MEMO_TEMPLATES.map((tpl) => {
+                  const active = memoForm.template_id === tpl.id;
+                  return (
+                    <button
+                      key={tpl.id}
+                      type="button"
+                      onClick={() => applyMemoTemplate(tpl)}
+                      className={`text-left px-2.5 py-2 rounded-xl border text-[11px] leading-tight transition cursor-pointer ${
+                        active
+                          ? "bg-blue-50 border-blue-500 text-blue-900 font-bold shadow-xs"
+                          : "bg-white border-slate-200 text-slate-700 hover:border-blue-300 hover:bg-slate-50 font-semibold"
+                      }`}
+                    >
+                      <span className="block truncate">{tpl.label}</span>
+                      <span className="block text-[9.5px] font-medium text-slate-500 mt-0.5 truncate">
+                        {tpl.requiresDeadline ? "With deadline" : "No deadline"}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">Title</label>
             <input
               required
               className="w-full border border-slate-300 rounded-xl px-3 py-2 outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-              placeholder="e.g., Monthly SF2 Report"
+              placeholder={
+                MEMO_TEMPLATES.find((t) => t.id === memoForm.template_id)?.titlePlaceholder ||
+                "e.g., Monthly SF2 Report"
+              }
               value={memoForm.title}
               onChange={(e) => setMemoForm({ ...memoForm, title: e.target.value })}
             />
@@ -2748,14 +2869,40 @@ export default function App() {
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Due Date</label>
-              <input
-                type="date"
-                required
-                className="w-full border border-slate-300 rounded-xl px-3 py-2"
-                value={memoForm.due_date}
-                onChange={(e) => setMemoForm({ ...memoForm, due_date: e.target.value })}
-              />
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-xs font-semibold text-slate-700">
+                  {MEMO_TEMPLATES.find((t) => t.id === memoForm.template_id)?.dateLabel ||
+                    "Due Date"}
+                </label>
+                <label className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-600 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(memoForm.has_deadline)}
+                    onChange={(e) =>
+                      setMemoForm({
+                        ...memoForm,
+                        has_deadline: e.target.checked,
+                        due_date: e.target.checked ? memoForm.due_date || todayManila() : "",
+                      })
+                    }
+                    className="rounded border-slate-300 text-blue-700"
+                  />
+                  Required
+                </label>
+              </div>
+              {memoForm.has_deadline ? (
+                <input
+                  type="date"
+                  required
+                  className="w-full border border-slate-300 rounded-xl px-3 py-2"
+                  value={memoForm.due_date}
+                  onChange={(e) => setMemoForm({ ...memoForm, due_date: e.target.value })}
+                />
+              ) : (
+                <div className="w-full border border-dashed border-slate-300 bg-slate-50 rounded-xl px-3 py-2 text-xs text-slate-500 font-medium">
+                  No deadline (For Info)
+                </div>
+              )}
             </div>
           </div>
 
