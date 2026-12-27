@@ -78,6 +78,56 @@ export default async function handler(req, res) {
     return res.status(200).json({ ok: Boolean(tpl?.message_id), result: tpl });
   }
 
+  // Disapprove and remove a pending member join request (admin-only, same school)
+  if (action === "disapprove_member") {
+    if (!teacher_id || teacher_id === user.id) {
+      return res.status(400).json({ error: "Invalid member ID" });
+    }
+
+    const { data: pending, error: fetchErr } = await supabaseAdmin
+      .from("profiles")
+      .select("id, school_id, full_name, approved, messenger_psid")
+      .eq("id", teacher_id)
+      .single();
+
+    if (fetchErr || !pending || pending.school_id !== admin.school_id) {
+      return res.status(404).json({ error: "Pending member not found" });
+    }
+
+    if (pending.approved) {
+      return res.status(400).json({ error: "Member is already approved" });
+    }
+
+    let notified = false;
+    if (pending.messenger_psid) {
+      try {
+        const declineText = `Your request to join ${admin.schools?.name || "the school"} was not approved. Please contact your School Head if you believe this is a mistake.`;
+        const direct = await sendText(pending.messenger_psid, declineText);
+        notified = Boolean(direct?.message_id);
+      } catch (err) {
+        console.warn("Messenger decline notice failed:", err?.message || err);
+      }
+    }
+
+    const { error: deleteProfileErr } = await supabaseAdmin
+      .from("profiles")
+      .delete()
+      .eq("id", pending.id)
+      .eq("school_id", admin.school_id)
+      .eq("approved", false);
+
+    if (deleteProfileErr) {
+      return res.status(500).json({ error: deleteProfileErr.message });
+    }
+
+    const { error: deleteAuthErr } = await supabaseAdmin.auth.admin.deleteUser(pending.id);
+    if (deleteAuthErr) {
+      console.warn("Auth user cleanup failed for disapproved member:", deleteAuthErr.message);
+    }
+
+    return res.status(200).json({ ok: true, notified });
+  }
+
   // Manual trigger: Send Morning Principal Digest to the current School Head immediately
   if (action === "send_digest") {
     if (!admin.messenger_psid) {

@@ -1471,9 +1471,11 @@ export default function App() {
       <header className="bg-white/90 backdrop-blur-md border-b border-slate-200/80 sticky top-0 z-30">
         <div className="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-blue-700 to-indigo-700 text-white font-extrabold flex items-center justify-center text-base shrink-0 shadow-sm">
-              S
-            </div>
+            <img
+              src="/icon-192.png"
+              alt="SEER"
+              className="w-10 h-10 rounded-2xl object-cover shrink-0 shadow-sm"
+            />
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <span className="font-extrabold text-blue-700 tracking-tight text-sm sm:text-base">
@@ -2439,41 +2441,74 @@ export default function App() {
                               <p className="text-xs text-slate-500">{m.department || "General"}</p>
                             </div>
                           </div>
-                          <ActionButton
-                            variant="success"
-                            loading={Boolean(busy[`approve_${m.id}`])}
-                            loadingText="Approving..."
-                            onClick={() =>
-                              withBusy(`approve_${m.id}`, async () => {
-                                const { error } = await supabase
-                                  .from("profiles")
-                                  .update({
-                                    approved: true,
-                                    messenger_link_code: m.messenger_psid
-                                      ? null
-                                      : m.messenger_link_code || generateLinkCode(),
-                                  })
-                                  .eq("id", m.id);
-                                if (error) return notify("error", error.message);
-                                if (m.messenger_psid) {
-                                  await sendMessengerAlert({
-                                    action: "notify_approved",
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <ActionButton
+                              variant="success"
+                              disabled={Boolean(busy[`disapprove_${m.id}`])}
+                              loading={Boolean(busy[`approve_${m.id}`])}
+                              loadingText="Approving..."
+                              onClick={() =>
+                                withBusy(`approve_${m.id}`, async () => {
+                                  const { error } = await supabase
+                                    .from("profiles")
+                                    .update({
+                                      approved: true,
+                                      messenger_link_code: m.messenger_psid
+                                        ? null
+                                        : m.messenger_link_code || generateLinkCode(),
+                                    })
+                                    .eq("id", m.id);
+                                  if (error) return notify("error", error.message);
+                                  if (m.messenger_psid) {
+                                    await sendMessengerAlert({
+                                      action: "notify_approved",
+                                      teacher_id: m.id,
+                                    });
+                                  }
+                                  notify(
+                                    "success",
+                                    m.messenger_psid
+                                      ? `${m.full_name} approved & notified on Messenger!`
+                                      : `${m.full_name} approved!`
+                                  );
+                                  await loadData();
+                                })
+                              }
+                              className="px-3 py-1.5 rounded-xl text-xs"
+                            >
+                              Approve
+                            </ActionButton>
+                            <ActionButton
+                              variant="danger"
+                              disabled={Boolean(busy[`approve_${m.id}`])}
+                              loading={Boolean(busy[`disapprove_${m.id}`])}
+                              loadingText="Removing..."
+                              onClick={() =>
+                                withBusy(`disapprove_${m.id}`, async () => {
+                                  const res = await sendMessengerAlert({
+                                    action: "disapprove_member",
                                     teacher_id: m.id,
                                   });
-                                }
-                                notify(
-                                  "success",
-                                  m.messenger_psid
-                                    ? `${m.full_name} approved & notified on Messenger!`
-                                    : `${m.full_name} approved!`
-                                );
-                                await loadData();
-                              })
-                            }
-                            className="px-3 py-1.5 rounded-xl text-xs shrink-0"
-                          >
-                            Approve
-                          </ActionButton>
+                                  if (!res?.ok) {
+                                    return notify(
+                                      "error",
+                                      res?.data?.error || "Failed to disapprove member."
+                                    );
+                                  }
+                                  notify(
+                                    "success",
+                                    res?.data?.notified
+                                      ? `${m.full_name} disapproved & notified on Messenger.`
+                                      : `${m.full_name} disapproved & removed.`
+                                  );
+                                  await loadData();
+                                })
+                              }
+                              className="px-3 py-1.5 rounded-xl text-xs"
+                            >
+                              Disapprove
+                            </ActionButton>
+                          </div>
                         </div>
                       ))}
                     </div>
