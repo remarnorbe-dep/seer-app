@@ -31,38 +31,34 @@ export default async function handler(req, res) {
       return res.status(400).json({ error: "Provide MPS file or pasted text." });
     }
 
-    const { data: faculty } = await supabaseAdmin
-      .from("profiles")
-      .select("id, full_name, department, messenger_psid")
-      .eq("school_id", admin.school_id)
-      .eq("approved", true);
-
-    const rosterText = (faculty || [])
-      .map((f) => `- id: ${f.id} | name: ${f.full_name} | dept: ${f.department || "General"}`)
-      .join("\n");
-
-    const prompt = `You are analyzing a Philippine public school MPS (Mean Percentage Score) submission sheet/file.
-Match every submitted entry in the file against the official faculty roster below (handle slight name variations, initials, middle names, or surname-first order).
-
-Official Faculty Roster:
-${rosterText}
+    const prompt = `You are analyzing a Philippine public school MPS (Mean Percentage Score) summary sheet or table.
+DO NOT look for or return teacher names. Instead, inspect every grade level, section, and subject in the file and identify which ones ALREADY have an MPS score and which ones have NO MPS score yet.
 
 Return ONLY valid JSON with this exact shape:
 {
   "submitted": [
     {
-      "teacher_id": "exact uuid from roster or null if unmatched",
-      "teacher_name": "name found in file",
-      "subject_grade": "e.g., Grade 10 AP",
-      "mps_score": "e.g., 82.5% or null"
+      "grade_level": "e.g., Grade 7",
+      "section": "e.g., Rizal (or empty string if none)",
+      "subject": "e.g., Araling Panlipunan",
+      "mps_score": "e.g., 82.5%"
     }
   ],
-  "missing_teacher_ids": ["exact uuid from roster for every approved teacher NOT found in the MPS submissions"]
+  "missing": [
+    {
+      "grade_level": "e.g., Grade 10",
+      "section": "e.g., Mabini (or empty string if none)",
+      "subject": "e.g., Mathematics",
+      "reason": "e.g., Blank / No MPS yet"
+    }
+  ]
 }
 
 Rules:
-- Every teacher in the Official Faculty Roster must either appear in "submitted" (via teacher_id) OR in "missing_teacher_ids".
-- If a file only has a teacher's name with blank/missing/0 score, treat that teacher as missing (not submitted).`;
+- Treat any grade level, section, or subject cell/row whose MPS score is blank, empty, "-", "—", "N/A", "TBD", "0", "0%", or "#DIV/0!" as "missing".
+- If a matrix table has grade/section as rows and subjects as columns (or vice versa), check EVERY cell intersection.
+- Preserve exact section and subject labels shown in the file (e.g., "G10 - Mabini", "AP", "MAPEH").
+- Ignore total/average/summary rows and ignore teacher names.`;
 
     const contents = [];
     if (file_base64 && mime_type) {
@@ -84,20 +80,14 @@ Rules:
     });
 
     const parsed = JSON.parse(response.text);
-    const missingSet = new Set(parsed.missing_teacher_ids || []);
-    const submittedIds = new Set(
-      (parsed.submitted || []).map((s) => s.teacher_id).filter(Boolean)
-    );
-
-    const missing = (faculty || []).filter(
-      (f) => missingSet.has(f.id) || !submittedIds.has(f.id)
-    );
+    const submitted = Array.isArray(parsed.submitted) ? parsed.submitted : [];
+    const missing = Array.isArray(parsed.missing) ? parsed.missing : [];
 
     return res.status(200).json({
       ok: true,
-      submitted: parsed.submitted || [],
+      submitted,
       missing,
-      totalFaculty: (faculty || []).length,
+      totalEntries: submitted.length + missing.length,
     });
   } catch (err) {
     console.error("parse-mps error:", err);

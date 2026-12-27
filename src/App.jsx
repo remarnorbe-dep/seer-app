@@ -954,18 +954,35 @@ export default function App() {
     await loadData();
   }
 
-  async function handleNotifyMissingMps(missingTeachers, title, dueDate) {
-    const res = await sendMessengerAlert({
-      action: "broadcast_memo",
+  function handleCreateMemoFromMps({ title, due_date, description }) {
+    setMpsOpen(false);
+    setEditing(null);
+    setMemoForm({
       title,
-      due_date: dueDate,
-      teacher_ids: missingTeachers.map((t) => t.id),
+      reference_no: "",
+      description,
+      due_date: due_date || todayManila(),
+      assign_mode: "ALL",
+      assigned_department: "",
+      teacher_ids: [],
+      notify_messenger: true,
     });
-    if (res.ok) {
-      notify("success", `Sent MPS reminder to ${res.data?.sent || 0} linked missing teacher(s)!`);
-    } else {
-      notify("error", "Could not send MPS reminders right now.");
-    }
+    setModal("memo");
+  }
+
+  function handleCreateTaskFromMps({ title, due_date, description }) {
+    setMpsOpen(false);
+    setEditing(null);
+    setTaskForm({
+      linked_memo_id: "",
+      title,
+      reference_no: "",
+      description,
+      due_date: due_date || todayManila(),
+      teacher_ids: [],
+      notify_messenger: true,
+    });
+    setModal("task");
   }
 
   function getSubstituteAvailability(teacherId, dateStr, periodTime) {
@@ -3384,7 +3401,8 @@ export default function App() {
         open={mpsOpen}
         accessToken={session?.access_token}
         onClose={() => setMpsOpen(false)}
-        onNotifyMissing={handleNotifyMissingMps}
+        onCreateMemoFromMps={handleCreateMemoFromMps}
+        onCreateTaskFromMps={handleCreateTaskFromMps}
       />
 
       <Toast toast={toast} onDismiss={() => setToast(null)} />

@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { Upload, Sparkles, CheckCircle2, AlertCircle, Send } from "lucide-react";
-import { Modal, ActionButton, Avatar, todayManila } from "./ui";
+import { Upload, Sparkles, CheckCircle2, AlertCircle, ClipboardList, ListChecks } from "lucide-react";
+import { Modal, ActionButton, todayManila } from "./ui";
 
 function fileToBase64(file) {
   return new Promise((resolve, reject) => {
@@ -15,23 +15,32 @@ function fileToBase64(file) {
   });
 }
 
+function formatItemLabel(item) {
+  const grade = (item.grade_level || "").trim();
+  const section = (item.section || "").trim();
+  const subject = (item.subject || "").trim();
+  const group = [grade, section].filter(Boolean).join(" - ");
+  if (group && subject) return `${group} (${subject})`;
+  return group || subject || "Unspecified class/subject";
+}
+
 export default function MpsModal({
   open,
   accessToken,
   onClose,
-  onNotifyMissing,
+  onCreateMemoFromMps,
+  onCreateTaskFromMps,
 }) {
   const [rawText, setRawText] = useState("");
   const [file, setFile] = useState(null);
   const [dueDate, setDueDate] = useState(todayManila());
   const [label, setLabel] = useState("MPS Submission");
   const [analyzing, setAnalyzing] = useState(false);
-  const [nudging, setNudging] = useState(false);
   const [result, setResult] = useState(null);
   const [error, setError] = useState("");
 
   function resetAndClose() {
-    if (analyzing || nudging) return;
+    if (analyzing) return;
     setError("");
     onClose();
   }
@@ -47,7 +56,12 @@ export default function MpsModal({
       const payload = {};
       if (rawText.trim()) payload.text = rawText.trim();
       if (file) {
-        if (file.type === "text/csv" || file.type === "text/plain" || file.name.endsWith(".csv") || file.name.endsWith(".txt")) {
+        if (
+          file.type === "text/csv" ||
+          file.type === "text/plain" ||
+          file.name.endsWith(".csv") ||
+          file.name.endsWith(".txt")
+        ) {
           payload.text = (payload.text ? payload.text + "\n" : "") + (await file.text());
         } else {
           payload.file_base64 = await fileToBase64(file);
@@ -73,25 +87,38 @@ export default function MpsModal({
     }
   }
 
-  async function handleNudgeAll() {
+  function buildDescription() {
+    const lines = (result?.missing || []).map((item) => `• ${formatItemLabel(item)}`);
+    return `The following grade levels, sections, and subjects have no MPS submitted yet:\n${lines.join(
+      "\n"
+    )}\n\nPlease submit your MPS on or before the due date.`;
+  }
+
+  function handleSendToMemo() {
     if (!result?.missing?.length) return;
-    setNudging(true);
+    onCreateMemoFromMps({
+      title: label.trim() || "Missing MPS Submission",
+      due_date: dueDate,
+      description: buildDescription(),
+    });
     setError("");
-    try {
-      await onNotifyMissing(result.missing, label.trim() || "MPS Submission", dueDate);
-      resetAndClose();
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setNudging(false);
-    }
+  }
+
+  function handleSendToTask() {
+    if (!result?.missing?.length) return;
+    onCreateTaskFromMps({
+      title: label.trim() || "Submit Missing MPS",
+      due_date: dueDate,
+      description: buildDescription(),
+    });
+    setError("");
   }
 
   return (
     <Modal
       open={open}
-      title="MPS Submission Checker (AI)"
-      subtitle="Upload an MPS summary sheet (PDF, screenshot, CSV, or pasted table). AI matches it against your faculty list and nudges everyone who hasn't submitted yet."
+      title="MPS Checker (AI)"
+      subtitle="Upload an MPS sheet (PDF, screenshot, CSV, or pasted table). AI finds grade levels, sections, and subjects with no MPS yet so you can turn the list into a memo or assigned task."
       onClose={resetAndClose}
     >
       <div className="space-y-4 text-sm">
@@ -101,7 +128,7 @@ export default function MpsModal({
             <input
               value={label}
               onChange={(e) => setLabel(e.target.value)}
-              placeholder="e.g., Term 3 MPS Report"
+              placeholder="e.g., Term 3 MPS Submission"
               className="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs"
             />
           </div>
@@ -150,11 +177,11 @@ export default function MpsModal({
           variant="dark"
           icon={Sparkles}
           loading={analyzing}
-          loadingText="Analyzing MPS file..."
+          loadingText="Checking sections & subjects..."
           onClick={handleAnalyze}
           className="w-full py-2.5 rounded-xl text-xs"
         >
-          Check Missing Submissions
+          Find Sections &amp; Subjects Without MPS
         </ActionButton>
 
         {error && (
@@ -170,54 +197,68 @@ export default function MpsModal({
                 <p className="text-2xl font-extrabold text-emerald-700">
                   {result.submitted?.length || 0}
                 </p>
-                <p className="text-[11px] font-bold text-emerald-800">Submitted</p>
+                <p className="text-[11px] font-bold text-emerald-800">With MPS</p>
               </div>
               <div className="bg-rose-50 border border-rose-200 rounded-xl p-3 text-center">
                 <p className="text-2xl font-extrabold text-rose-700">
                   {result.missing?.length || 0}
                 </p>
-                <p className="text-[11px] font-bold text-rose-800">Not Yet Submitted</p>
+                <p className="text-[11px] font-bold text-rose-800">No MPS Yet</p>
               </div>
             </div>
 
             {result.missing?.length > 0 && (
-              <div className="space-y-2">
+              <div className="space-y-2.5">
                 <p className="text-xs font-bold text-rose-800 flex items-center gap-1.5">
-                  <AlertCircle className="w-3.5 h-3.5" /> Missing Teachers
+                  <AlertCircle className="w-3.5 h-3.5" /> Missing Grade / Section / Subject
                 </p>
-                <div className="max-h-36 overflow-y-auto space-y-1.5">
-                  {result.missing.map((m) => (
+                <div className="max-h-40 overflow-y-auto space-y-1.5">
+                  {result.missing.map((item, idx) => (
                     <div
-                      key={m.id}
-                      className="flex items-center justify-between bg-rose-50/70 border border-rose-200/70 rounded-xl px-3 py-1.5 text-xs"
+                      key={idx}
+                      className="flex items-center justify-between gap-2 bg-rose-50/70 border border-rose-200/70 rounded-xl px-3 py-2 text-xs"
                     >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <Avatar name={m.full_name} size="xs" />
-                        <span className="font-semibold text-slate-800 truncate">{m.full_name}</span>
-                      </div>
-                      <span className="text-[10px] font-bold text-slate-500">
-                        {m.messenger_psid ? "Bot Linked" : "No Bot"}
+                      <span className="font-semibold text-slate-800">
+                        {formatItemLabel(item)}
+                      </span>
+                      <span className="text-[10px] font-bold text-rose-700 shrink-0">
+                        {item.reason || "No MPS yet"}
                       </span>
                     </div>
                   ))}
                 </div>
-                <ActionButton
-                  type="button"
-                  variant="primary"
-                  icon={Send}
-                  loading={nudging}
-                  loadingText="Sending reminders..."
-                  onClick={handleNudgeAll}
-                  className="w-full py-2.5 rounded-xl text-xs"
-                >
-                  Nudge Missing Teachers on Messenger
-                </ActionButton>
+
+                <div className="grid grid-cols-2 gap-2 pt-1">
+                  <ActionButton
+                    type="button"
+                    variant="primary"
+                    icon={ClipboardList}
+                    onClick={handleSendToMemo}
+                    className="w-full py-2.5 rounded-xl text-xs"
+                  >
+                    Create Memo
+                  </ActionButton>
+                  <ActionButton
+                    type="button"
+                    variant="softBlue"
+                    icon={ListChecks}
+                    onClick={handleSendToTask}
+                    className="w-full py-2.5 rounded-xl text-xs"
+                  >
+                    Assign as Task
+                  </ActionButton>
+                </div>
+                <p className="text-[11px] text-slate-500 text-center">
+                  Opens the standard Memo or Task form pre-filled with this list so you can pick
+                  All, Department, or Specific teachers.
+                </p>
               </div>
             )}
 
             {result.missing?.length === 0 && (
               <p className="text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl p-3 text-center flex items-center justify-center gap-1.5">
-                <CheckCircle2 className="w-4 h-4" /> Every approved teacher has submitted!
+                <CheckCircle2 className="w-4 h-4" /> Every grade, section, and subject in this file
+                has an MPS score!
               </p>
             )}
           </div>
