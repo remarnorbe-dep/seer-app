@@ -1,5 +1,5 @@
 import { supabaseAdmin } from "./_lib/supabase.js";
-import { sendUtilityTemplate, sendMemoReminderTemplate } from "./_lib/messenger.js";
+import { sendText, sendUtilityTemplate, sendMemoReminderTemplate } from "./_lib/messenger.js";
 import { buildSchoolDigestText } from "./cron-reminders.js";
 
 function todayManila() {
@@ -51,6 +51,32 @@ export default async function handler(req, res) {
     absent_name,
     instructions,
   } = req.body || {};
+
+  // Notify a newly approved teacher (tries direct text first, falls back to Utility Template)
+  if (action === "notify_approved") {
+    const { data: approvedTeacher } = await supabaseAdmin
+      .from("profiles")
+      .select("full_name, messenger_psid, school_id")
+      .eq("id", teacher_id)
+      .single();
+
+    if (!approvedTeacher || approvedTeacher.school_id !== admin.school_id || !approvedTeacher.messenger_psid) {
+      return res.status(200).json({ ok: false, skipped: true });
+    }
+
+    const welcomeText = `Account Approved!\n\nWelcome to ${admin.schools?.name || "your school"}, ${approvedTeacher.full_name}. Your Messenger is now active on SEER.\n\nTry texting:\n• my tasks\n• my cot\n• my leave\n• my cover`;
+    const direct = await sendText(approvedTeacher.messenger_psid, welcomeText);
+    if (direct?.message_id) {
+      return res.status(200).json({ ok: true, result: direct });
+    }
+
+    const tpl = await sendUtilityTemplate(approvedTeacher.messenger_psid, "school_announcement_v2", [
+      admin.schools?.name || "School",
+      "SEER Account Approved",
+      `Welcome, ${approvedTeacher.full_name}! Your account is now active. Reply "my tasks", "my cot", "my leave", or "my cover" anytime.`,
+    ]);
+    return res.status(200).json({ ok: Boolean(tpl?.message_id), result: tpl });
+  }
 
   // Manual trigger: Send Morning Principal Digest to the current School Head immediately
   if (action === "send_digest") {

@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { supabaseAdmin } from "./_lib/supabase.js";
 import { sendText, sendQuickReplies } from "./_lib/messenger.js";
 import { parseTeacherMessage } from "./_lib/gemini.js";
@@ -229,6 +230,7 @@ export default async function handler(req, res) {
       .single();
 
     if (!teacher) {
+      // 1. Existing PWA user linking Messenger with LINKCODE
       if (rawText.toUpperCase().startsWith("LINKCODE ")) {
         const code = rawText.split(/\s+/)[1]?.toUpperCase();
         const { data: profileByCode } = await supabaseAdmin
@@ -238,7 +240,10 @@ export default async function handler(req, res) {
           .single();
 
         if (!profileByCode) {
-          await sendText(psid, "Code not found. Copy your Link Code from the SEER app and send: LINKCODE YOURCODE");
+          await sendText(
+            psid,
+            "Code not found. Copy your Link Code from the SEER app and send: LINKCODE YOURCODE"
+          );
           return res.status(200).send("EVENT_RECEIVED");
         }
 
@@ -259,9 +264,105 @@ export default async function handler(req, res) {
         return res.status(200).send("EVENT_RECEIVED");
       }
 
+      // 2. Messenger-first registration: JOIN <SCHOOL_CODE> | <Full Name> | <Department>
+      if (/^JOIN\s+/i.test(rawText)) {
+        const afterJoin = rawText.replace(/^JOIN\s+/i, "").trim();
+        const parts = afterJoin.split("|").map((s) => s.trim());
+        const joinCode = parts[0]?.toUpperCase();
+        const fullName = parts[1] || "";
+        const department = parts[2] || "General";
+
+        if (!joinCode) {
+          await sendText(
+            psid,
+            "Please include your School Join Code:\nJOIN SCHOOLCODE | Full Name | Department"
+          );
+          return res.status(200).send("EVENT_RECEIVED");
+        }
+
+        const { data: school } = await supabaseAdmin
+          .from("schools")
+          .select("id, name, settings")
+          .ilike("join_code", joinCode)
+          .maybeSingle();
+
+        if (!school) {
+          await sendText(
+            psid,
+            `No school found with code "${joinCode}". Please double-check the Join Code from your School Head and try again.`
+          );
+          return res.status(200).send("EVENT_RECEIVED");
+        }
+
+        // If they only sent JOIN CODE, reply with the exact 1-line format for their school
+        if (!fullName) {
+          await sendText(
+            psid,
+            `Found ${school.name}!\n\nTo complete registration, reply with:\nJOIN ${joinCode} | Your Full Name | Your Department\n\nExample:\nJOIN ${joinCode} | Maria Santos | English`
+          );
+          return res.status(200).send("EVENT_RECEIVED");
+        }
+
+        // Create a shadow Auth user so existing FK constraints & RLS work without schema changes
+        const shadowEmail = `messenger.${psid}@seer.local`;
+        const { data: createdAuth, error: authErr } = await supabaseAdmin.auth.admin.createUser({
+          email: shadowEmail,
+          password: crypto.randomBytes(24).toString("hex"),
+          email_confirm: true,
+        });
+
+        if (authErr || !createdAuth?.user?.id) {
+          console.error("JOIN createUser error:", authErr);
+          await sendText(
+            psid,
+            "Sorry, could not complete registration right now. Please try again in a moment."
+          );
+          return res.status(200).send("EVENT_RECEIVED");
+        }
+
+        const requiresApproval = school.settings?.require_member_approval !== false;
+        const { error: profErr } = await supabaseAdmin.from("profiles").insert({
+          id: createdAuth.user.id,
+          school_id: school.id,
+          full_name: fullName,
+          department,
+          role: "TEACHER",
+          approved: !requiresApproval,
+          messenger_psid: psid,
+          messenger_link_code: null,
+        });
+
+        if (profErr) {
+          console.error("JOIN profile insert error:", profErr);
+          await sendText(
+            psid,
+            "Sorry, registration could not be saved. Please try again or contact your School Head."
+          );
+          return res.status(200).send("EVENT_RECEIVED");
+        }
+
+        if (requiresApproval) {
+          await sendText(
+            psid,
+            `Registration Sent!\n\nSchool: ${school.name}\nName: ${fullName}\nDepartment: ${department}\n\nYour Messenger is now linked. You'll receive a message here as soon as your School Head approves your account.`
+          );
+        } else {
+          await sendQuickReplies(
+            psid,
+            `Welcome to ${school.name}, ${fullName}!\nYour Messenger is connected to SEER.\n\nTry texting:\n• my tasks\n• my cot\n• my leave\n• my cover`,
+            [
+              { title: "My Tasks", payload: "CHECK_TASKS" },
+              { title: "My COT", payload: "CHECK_COT" },
+              { title: "My Leave", payload: "CHECK_LEAVE" },
+            ]
+          );
+        }
+        return res.status(200).send("EVENT_RECEIVED");
+      }
+
       await sendText(
         psid,
-        "Hi! Welcome to SEER: Smart Eskwela Event & Reminder.\nTo link your account, open the SEER app, copy your Link Code, and reply:\nLINKCODE YOURCODE"
+        "Welcome to SEER: Smart Eskwela Event & Reminder!\n\n• New teacher? Register right here:\nJOIN SCHOOLCODE | Full Name | Department\n\n• Already registered in the SEER app?\nLINKCODE YOURCODE"
       );
       return res.status(200).send("EVENT_RECEIVED");
     }

@@ -2444,15 +2444,31 @@ export default function App() {
                             loading={Boolean(busy[`approve_${m.id}`])}
                             loadingText="Approving..."
                             onClick={() =>
-                              updateMember(
-                                `approve_${m.id}`,
-                                m.id,
-                                {
-                                  approved: true,
-                                  messenger_link_code: m.messenger_link_code || generateLinkCode(),
-                                },
-                                `${m.full_name} approved!`
-                              )
+                              withBusy(`approve_${m.id}`, async () => {
+                                const { error } = await supabase
+                                  .from("profiles")
+                                  .update({
+                                    approved: true,
+                                    messenger_link_code: m.messenger_psid
+                                      ? null
+                                      : m.messenger_link_code || generateLinkCode(),
+                                  })
+                                  .eq("id", m.id);
+                                if (error) return notify("error", error.message);
+                                if (m.messenger_psid) {
+                                  await sendMessengerAlert({
+                                    action: "notify_approved",
+                                    teacher_id: m.id,
+                                  });
+                                }
+                                notify(
+                                  "success",
+                                  m.messenger_psid
+                                    ? `${m.full_name} approved & notified on Messenger!`
+                                    : `${m.full_name} approved!`
+                                );
+                                await loadData();
+                              })
                             }
                             className="px-3 py-1.5 rounded-xl text-xs shrink-0"
                           >
