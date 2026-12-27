@@ -1,5 +1,5 @@
 import { supabaseAdmin } from "./_lib/supabase.js";
-import { sendUtilityTemplate } from "./_lib/messenger.js";
+import { sendUtilityTemplate, sendMemoReminderTemplate } from "./_lib/messenger.js";
 
 function todayManila() {
   return new Intl.DateTimeFormat("en-CA", {
@@ -101,13 +101,13 @@ export default async function handler(req, res) {
     const psid = sub.profiles?.messenger_psid;
     if (!psid) continue;
 
-    await sendUtilityTemplate(psid, "memo_deadline_reminder_v2", [
-      sub.profiles.schools?.name || "School",
-      sub.profiles.full_name,
-      sub.memos.title,
-      sub.memos.due_date,
-      sub.status,
-    ]);
+    await sendMemoReminderTemplate(psid, {
+      schoolName: sub.profiles.schools?.name || "School",
+      teacherName: sub.profiles.full_name,
+      title: sub.memos.title,
+      dueDate: sub.memos.due_date,
+      status: sub.status,
+    });
 
     await supabaseAdmin
       .from("memo_submissions")

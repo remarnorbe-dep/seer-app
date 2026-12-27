@@ -11,10 +11,56 @@ import {
 } from "lucide-react";
 import { ActionButton, formatDate, todayManila } from "./ui";
 
-// Built-in Philippine / DepEd Calendar Holidays (2026–2027)
+// Official DepEd Three-Term School Calendar SY 2026–2027 (DepEd Order No. 009, s. 2026)
+// Runs Monday, June 8, 2026 – Thursday, April 8, 2027 (201 class days)
+const DEPED_SY_2026_2027 = [
+  // Pre-opening
+  { date: "2026-05-04", title: "Oplan Balik Eskwela & Enrollment Starts", type: "DEPED", subtitle: "DO 009, s. 2026 (May 4–29)" },
+  { date: "2026-05-29", title: "End of Enrollment Period", type: "DEPED", subtitle: "DO 009, s. 2026" },
+  { date: "2026-06-01", title: "Brigada Eskwela Starts", type: "DEPED", subtitle: "National Schools Maintenance Week (June 1–5)" },
+  { date: "2026-06-05", title: "Brigada Eskwela Ends", type: "DEPED", subtitle: "National Schools Maintenance Week" },
+  // Term 1 (June 8 – September 15, 2026 | 69 class days)
+  { date: "2026-06-08", title: "Opening of SY 2026–2027 (Start of Term 1)", type: "DEPED", subtitle: "Opening Block June 8–11 • BOSY & Health Assessment" },
+  { date: "2026-06-15", title: "Term 1 Regular Classes Start", type: "DEPED", subtitle: "Term 1 Instructional Block (June 15–Sept 1)" },
+  { date: "2026-07-06", title: "Term 1: 1st Summative Test", type: "EXAM", subtitle: "Teacher-made summative test (DO 009, s. 2026)" },
+  { date: "2026-07-10", title: "End of BOSY Assessments Window", type: "DEPED", subtitle: "CRLA, RMA, Phil-IRI" },
+  { date: "2026-07-28", title: "Term 1: 2nd Summative Test", type: "EXAM", subtitle: "Teacher-made summative test (DO 009, s. 2026)" },
+  { date: "2026-08-28", title: "Term 1 Examination (Day 1)", type: "EXAM", subtitle: "DO 009, s. 2026" },
+  { date: "2026-09-01", title: "Term 1 Examination (Day 2)", type: "EXAM", subtitle: "End of Term 1 Instructional Block" },
+  { date: "2026-09-02", title: "Term 1 End-of-Term Block Starts", type: "DEPED", subtitle: "Grades, forms, report cards & INSET (Sept 2–15)" },
+  { date: "2026-09-09", title: "Term 1 Report Card Distribution / PTC", type: "MEETING", subtitle: "DO 009, s. 2026" },
+  { date: "2026-09-15", title: "End of Term 1", type: "DEPED", subtitle: "69 class days completed" },
+  // Term 2 (September 16 – December 18, 2026 | 65 class days)
+  { date: "2026-09-16", title: "Start of Term 2", type: "DEPED", subtitle: "Instructional Block (Sept 16–Dec 4)" },
+  { date: "2026-09-21", title: "MOSY Assessments Window Starts", type: "DEPED", subtitle: "CRLA, RMA, Phil-IRI (Sept 21–25)" },
+  { date: "2026-10-05", title: "World Teachers' Day", type: "HOLIDAY", subtitle: "Culmination of National Teachers' Month" },
+  { date: "2026-12-03", title: "Term 2 Examination (Day 1)", type: "EXAM", subtitle: "DO 009, s. 2026" },
+  { date: "2026-12-04", title: "Term 2 Examination (Day 2)", type: "EXAM", subtitle: "End of Term 2 Instructional Block" },
+  { date: "2026-12-07", title: "Term 2 End-of-Term Block Starts", type: "DEPED", subtitle: "Grades, school forms, PTC & INSET (Dec 7–18)" },
+  { date: "2026-12-18", title: "End of Term 2", type: "DEPED", subtitle: "65 class days completed" },
+  { date: "2026-12-19", title: "Year-End / Christmas Break Starts", type: "DEPED", subtitle: "Wellness break (Dec 19–31, 2026 • No homework)" },
+  // Term 3 (January 4 – April 8, 2027 | 67 class days)
+  { date: "2027-01-04", title: "Resumption of Classes (Start of Term 3)", type: "DEPED", subtitle: "Instructional Block (Jan 4–Mar 23)" },
+  { date: "2027-01-25", title: "Term 3: 1st Summative Test", type: "EXAM", subtitle: "Teacher-made summative test (DO 009, s. 2026)" },
+  { date: "2027-01-30", title: "Early Registration Starts (SY 2027–2028)", type: "DEPED", subtitle: "Incoming Kinder, Grades 1, 7 & 11 (Jan 30–Feb 26)" },
+  { date: "2027-02-16", title: "Term 3: 2nd Summative Test", type: "EXAM", subtitle: "Teacher-made summative test (DO 009, s. 2026)" },
+  { date: "2027-02-26", title: "Early Registration Ends (SY 2027–2028)", type: "DEPED", subtitle: "DO 009, s. 2026" },
+  { date: "2027-03-15", title: "Term 3 Exams — Graduating (Day 1)", type: "EXAM", subtitle: "Moving-up & graduating learners (DO 009, s. 2026)" },
+  { date: "2027-03-16", title: "Term 3 Exams — Graduating (Day 2)", type: "EXAM", subtitle: "Moving-up & graduating learners" },
+  { date: "2027-03-22", title: "Term 3 Exams — Other Levels (Day 1)", type: "EXAM", subtitle: "DO 009, s. 2026" },
+  { date: "2027-03-23", title: "Term 3 Exams — Other Levels (Day 2)", type: "EXAM", subtitle: "End of Term 3 Instructional Block" },
+  { date: "2027-03-24", title: "Term 3 End-of-Term Block Starts", type: "DEPED", subtitle: "Deliberation, forms & EOSY prep (Mar 24–Apr 8)" },
+  { date: "2027-04-02", title: "In-Service Training (INSET)", type: "MEETING", subtitle: "Term 3 End-of-Term Block (Apr 2 & 5)" },
+  { date: "2027-04-05", title: "In-Service Training (INSET)", type: "MEETING", subtitle: "Term 3 End-of-Term Block" },
+  { date: "2027-04-06", title: "EOSY Rites (Day 1)", type: "DEPED", subtitle: "Moving-Up & Graduation Ceremonies (Apr 6–7)" },
+  { date: "2027-04-07", title: "EOSY Rites (Day 2)", type: "DEPED", subtitle: "Moving-Up & Graduation Ceremonies" },
+  { date: "2027-04-08", title: "End of SY 2026–2027 & Final PTC", type: "DEPED", subtitle: "Last day of classes • 201 class days • Report cards" },
+  { date: "2027-04-09", title: "30-Day Teachers' EOSY Break Starts", type: "DEPED", subtitle: "April 9 – May 9, 2027" },
+];
+
+// Official Philippine Regular & Special Non-Working Holidays (2026–2027)
 const PH_HOLIDAYS = [
   { date: "2026-01-01", title: "New Year's Day" },
-  { date: "2026-02-25", title: "EDSA People Power Anniversary" },
   { date: "2026-04-02", title: "Maundy Thursday" },
   { date: "2026-04-03", title: "Good Friday" },
   { date: "2026-04-04", title: "Black Saturday" },
@@ -23,25 +69,24 @@ const PH_HOLIDAYS = [
   { date: "2026-06-12", title: "Independence Day" },
   { date: "2026-08-21", title: "Ninoy Aquino Day" },
   { date: "2026-08-31", title: "National Heroes Day" },
-  { date: "2026-10-05", title: "World Teachers' Day" },
   { date: "2026-11-01", title: "All Saints' Day" },
   { date: "2026-11-02", title: "All Souls' Day" },
   { date: "2026-11-30", title: "Bonifacio Day" },
   { date: "2026-12-08", title: "Immaculate Conception" },
-  { date: "2026-12-24", title: "Christmas Eve" },
   { date: "2026-12-25", title: "Christmas Day" },
   { date: "2026-12-30", title: "Rizal Day" },
-  { date: "2026-12-31", title: "New Year's Eve" },
+  { date: "2026-12-31", title: "Last Day of the Year" },
   { date: "2027-01-01", title: "New Year's Day" },
-  { date: "2027-02-25", title: "EDSA People Power Anniversary" },
+  { date: "2027-02-06", title: "Chinese New Year" },
+  { date: "2027-02-25", title: "EDSA Anniversary (Special Working Day)" },
   { date: "2027-03-25", title: "Maundy Thursday" },
   { date: "2027-03-26", title: "Good Friday" },
+  { date: "2027-03-27", title: "Black Saturday" },
   { date: "2027-04-09", title: "Araw ng Kagitingan" },
   { date: "2027-05-01", title: "Labor Day" },
   { date: "2027-06-12", title: "Independence Day" },
   { date: "2027-08-21", title: "Ninoy Aquino Day" },
   { date: "2027-08-30", title: "National Heroes Day" },
-  { date: "2027-10-05", title: "World Teachers' Day" },
   { date: "2027-11-01", title: "All Saints' Day" },
   { date: "2027-11-30", title: "Bonifacio Day" },
   { date: "2027-12-08", title: "Immaculate Conception" },
@@ -50,12 +95,13 @@ const PH_HOLIDAYS = [
 ];
 
 const TYPE_META = {
+  DEPED: { label: "DepEd", pill: "bg-indigo-100 text-indigo-800 border-indigo-200", dot: "bg-indigo-600" },
   HOLIDAY: { label: "Holiday", pill: "bg-rose-100 text-rose-700 border-rose-200", dot: "bg-rose-500" },
   MEMO: { label: "Memo / Task", pill: "bg-blue-100 text-blue-700 border-blue-200", dot: "bg-blue-600" },
   TASK: { label: "Task", pill: "bg-violet-100 text-violet-700 border-violet-200", dot: "bg-violet-600" },
   COT: { label: "COT", pill: "bg-amber-100 text-amber-800 border-amber-200", dot: "bg-amber-500" },
   LEAVE: { label: "Leave", pill: "bg-pink-100 text-pink-700 border-pink-200", dot: "bg-pink-500" },
-  EXAM: { label: "Exam", pill: "bg-indigo-100 text-indigo-700 border-indigo-200", dot: "bg-indigo-600" },
+  EXAM: { label: "Exam", pill: "bg-purple-100 text-purple-800 border-purple-200", dot: "bg-purple-600" },
   MEETING: { label: "Meeting", pill: "bg-sky-100 text-sky-700 border-sky-200", dot: "bg-sky-500" },
   ACTIVITY: { label: "Activity", pill: "bg-emerald-100 text-emerald-700 border-emerald-200", dot: "bg-emerald-500" },
   SUB: { label: "Coverage", pill: "bg-teal-100 text-teal-700 border-teal-200", dot: "bg-teal-500" },
@@ -81,7 +127,7 @@ export default function CalendarView({
   const today = todayManila();
   const [initY, initM] = today.split("-").map(Number);
   const [viewYear, setViewYear] = useState(initY);
-  const [viewMonth, setViewMonth] = useState(initM - 1); // 0-indexed
+  const [viewMonth, setViewMonth] = useState(initM - 1);
   const [selectedDate, setSelectedDate] = useState(today);
   const [filterType, setFilterType] = useState("ALL");
 
@@ -90,7 +136,6 @@ export default function CalendarView({
     year: "numeric",
   });
 
-  // Aggregate every item onto a date -> entries[] map
   const dayMap = useMemo(() => {
     const map = {};
     function push(date, item) {
@@ -99,12 +144,21 @@ export default function CalendarView({
       map[date].push(item);
     }
 
+    DEPED_SY_2026_2027.forEach((d, i) =>
+      push(d.date, {
+        id: `deped_${d.date}_${i}`,
+        type: d.type,
+        title: d.title,
+        subtitle: d.subtitle,
+      })
+    );
+
     PH_HOLIDAYS.forEach((h) =>
       push(h.date, {
         id: `hol_${h.date}`,
         type: "HOLIDAY",
         title: h.title,
-        subtitle: "Philippine / DepEd Holiday",
+        subtitle: "Philippine Official Holiday",
       })
     );
 
@@ -191,7 +245,6 @@ export default function CalendarView({
 
   const firstDayWeekday = new Date(viewYear, viewMonth, 1).getDay();
   const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
-
   const cells = [];
   for (let i = 0; i < firstDayWeekday; i++) cells.push(null);
   for (let d = 1; d <= daysInMonth; d++) cells.push(d);
@@ -200,18 +253,14 @@ export default function CalendarView({
     if (viewMonth === 0) {
       setViewYear(viewYear - 1);
       setViewMonth(11);
-    } else {
-      setViewMonth(viewMonth - 1);
-    }
+    } else setViewMonth(viewMonth - 1);
   }
 
   function nextMonth() {
     if (viewMonth === 11) {
       setViewYear(viewYear + 1);
       setViewMonth(0);
-    } else {
-      setViewMonth(viewMonth + 1);
-    }
+    } else setViewMonth(viewMonth + 1);
   }
 
   const selectedItems = filterItems(dayMap[selectedDate] || []);
@@ -219,13 +268,12 @@ export default function CalendarView({
 
   return (
     <div className="space-y-4 animate-fade-in">
-      {/* Header Row */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-extrabold text-slate-900">School Calendar of Events</h2>
           <p className="text-xs text-slate-500">
-            Unified view of memos, tasks, COTs, leaves, coverage, DepEd holidays &amp; school
-            activities.
+            Includes official <strong>DepEd Order No. 009, s. 2026</strong> three-term calendar
+            (June 8, 2026 – April 8, 2027 • 201 class days).
           </p>
         </div>
         {isAdmin && (
@@ -243,11 +291,12 @@ export default function CalendarView({
       <div className="flex gap-1.5 overflow-x-auto no-scrollbar pb-1">
         {[
           { id: "ALL", label: "All" },
+          { id: "DEPED", label: "DepEd SY 26-27" },
+          { id: "EXAM", label: "Exams" },
           { id: "MEMO", label: "Memos & Tasks" },
           { id: "COT", label: "COT" },
           { id: "LEAVE", label: "Leave" },
-          { id: "EXAM", label: "Exams" },
-          { id: "MEETING", label: "Meetings" },
+          { id: "MEETING", label: "Meetings / INSET" },
           { id: "ACTIVITY", label: "Activities" },
           { id: "HOLIDAY", label: "Holidays" },
         ].map((f) => (
@@ -344,7 +393,6 @@ export default function CalendarView({
                     )}
                   </div>
 
-                  {/* Desktop pills */}
                   <div className="hidden sm:flex flex-col gap-0.5 w-full overflow-hidden">
                     {items.slice(0, 2).map((item) => {
                       const meta = TYPE_META[item.type] || TYPE_META.ACTIVITY;
@@ -364,7 +412,6 @@ export default function CalendarView({
                     )}
                   </div>
 
-                  {/* Mobile dots */}
                   <div className="flex sm:hidden flex-wrap gap-1 pt-0.5">
                     {items.slice(0, 4).map((item) => {
                       const meta = TYPE_META[item.type] || TYPE_META.ACTIVITY;

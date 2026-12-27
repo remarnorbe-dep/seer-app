@@ -70,3 +70,29 @@ export async function sendUtilityTemplate(psid, templateName, params = []) {
     `template:${templateName}`
   );
 }
+
+/**
+ * Sends the official-document memo reminder format (memo_deadline_reminder_v3).
+ * Falls back cleanly to memo_deadline_reminder_v2 if v3 is not yet approved on Meta.
+ */
+export async function sendMemoReminderTemplate(
+  psid,
+  { schoolName, teacherName, title, dueDate, status }
+) {
+  const v3 = await sendUtilityTemplate(psid, "memo_deadline_reminder_v3", [
+    title,
+    dueDate,
+    status,
+    schoolName,
+  ]);
+  if (v3?.message_id) return v3;
+
+  return sendUtilityTemplate(psid, "memo_deadline_reminder_v2", [
+    schoolName,
+    teacherName,
+    title,
+    dueDate,
+    status,
+  ]);
+}
+

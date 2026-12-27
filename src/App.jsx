@@ -30,11 +30,16 @@ import {
   Trash2,
   Ban,
   ShieldCheck,
+  Upload,
+  Sparkles,
+  FileSpreadsheet,
 } from "lucide-react";
 import AuthView from "./components/AuthView";
 import TodayView from "./components/TodayView";
 import CalendarView from "./components/CalendarView";
 import TeacherMultiSelect from "./components/TeacherMultiSelect";
+import ScheduleModal from "./components/ScheduleModal";
+import MpsModal from "./components/MpsModal";
 import {
   StatusBadge,
   DuePill,
@@ -78,6 +83,9 @@ export default function App() {
   const [members, setMembers] = useState([]);
   const [events, setEvents] = useState([]);
   const [substitutions, setSubstitutions] = useState([]);
+  const [schedules, setSchedules] = useState([]);
+  const [scheduleTeacher, setScheduleTeacher] = useState(null);
+  const [mpsOpen, setMpsOpen] = useState(false);
 
   // Modals & expanded checklists
   const [modal, setModal] = useState(null); // memo | task | announcement | cot | leave | repair | event | sub
@@ -218,7 +226,7 @@ export default function App() {
       setProfile(prof);
       if (!prof || !prof.approved) return;
 
-      const [m, s, a, c, l, r, mem, evRes, subRes] = await Promise.all([
+      const [m, s, a, c, l, r, mem, evRes, subRes, schedRes] = await Promise.all([
         supabase.from("memos").select("*").order("due_date"),
         supabase.from("memo_submissions").select("*, profiles(full_name, department, messenger_psid)"),
         supabase
@@ -238,6 +246,7 @@ export default function App() {
           .from("class_substitutions")
           .select("*, absent:absent_teacher_id(full_name), substitute:substitute_teacher_id(full_name, messenger_psid)")
           .order("sub_date"),
+        supabase.from("teacher_schedules").select("*").order("period_time"),
       ]);
 
       setMemos(m.data || []);
@@ -250,6 +259,7 @@ export default function App() {
       // Gracefully ignore missing optional tables before SQL migration is run
       setEvents(evRes.error ? [] : evRes.data || []);
       setSubstitutions(subRes.error ? [] : subRes.data || []);
+      setSchedules(schedRes.error ? [] : schedRes.data || []);
     } catch (err) {
       notify("error", err.message || "Failed to load school data.");
     } finally {
@@ -919,6 +929,62 @@ export default function App() {
     });
   }
 
+  async function handleSaveSchedule(teacherId, entries) {
+    const { error: delErr } = await supabase
+      .from("teacher_schedules")
+      .delete()
+      .eq("teacher_id", teacherId);
+    if (delErr) throw delErr;
+
+    if (entries.length > 0) {
+      const { error: insErr } = await supabase.from("teacher_schedules").insert(
+        entries.map((e) => ({
+          school_id: profile.school_id,
+          teacher_id: teacherId,
+          day_of_week: (e.day_of_week || "DAILY").toUpperCase(),
+          period_time: (e.period_time || "").trim(),
+          subject_grade: (e.subject_grade || "").trim(),
+          room: (e.room || "").trim() || null,
+          is_vacant: Boolean(e.is_vacant),
+        }))
+      );
+      if (insErr) throw insErr;
+    }
+    notify("success", `Saved ${entries.length} schedule period(s)!`);
+    await loadData();
+  }
+
+  async function handleNotifyMissingMps(missingTeachers, title, dueDate) {
+    const res = await sendMessengerAlert({
+      action: "broadcast_memo",
+      title,
+      due_date: dueDate,
+      teacher_ids: missingTeachers.map((t) => t.id),
+    });
+    if (res.ok) {
+      notify("success", `Sent MPS reminder to ${res.data?.sent || 0} linked missing teacher(s)!`);
+    } else {
+      notify("error", "Could not send MPS reminders right now.");
+    }
+  }
+
+  function getSubstituteAvailability(teacherId, dateStr, periodTime) {
+    const tRows = schedules.filter((s) => s.teacher_id === teacherId);
+    if (tRows.length === 0) return { rank: 1, tag: "" };
+    const dayNames = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
+    const d = dateStr ? new Date(`${dateStr}T12:00:00`) : new Date();
+    const dayCode = dayNames[d.getDay()];
+    const match = tRows.find(
+      (s) =>
+        (s.day_of_week === dayCode || s.day_of_week === "DAILY") &&
+        s.period_time.trim().toLowerCase() === (periodTime || "").trim().toLowerCase()
+    );
+    if (!match || match.is_vacant) {
+      return { rank: 0, tag: " • FREE / VACANT" };
+    }
+    return { rank: 2, tag: ` • Teaching: ${match.subject_grade || "Class"}` };
+  }
+
   // ===== STATUS ACTIONS =====
 
   async function updateCotStatus(cot, status) {
@@ -1504,7 +1570,15 @@ export default function App() {
                 </p>
               </div>
               {isAdmin && (
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <ActionButton
+                    variant="soft"
+                    icon={FileSpreadsheet}
+                    onClick={() => setMpsOpen(true)}
+                    className="px-3.5 py-2 rounded-xl text-xs text-indigo-700 border-indigo-200 hover:bg-indigo-50"
+                  >
+                    Check MPS (AI)
+                  </ActionButton>
                   <ActionButton
                     variant="softBlue"
                     icon={ListChecks}
@@ -2278,6 +2352,31 @@ export default function App() {
               )}
             </div>
 
+            {/* Own Teaching Schedule Upload Card */}
+            <div className="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-start gap-3">
+                <div className="p-2.5 rounded-xl bg-indigo-50 text-indigo-700 shrink-0">
+                  <Sparkles className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">My Teaching Schedule</h3>
+                  <p className="text-xs text-slate-600 mt-0.5">
+                    {schedules.filter((s) => s.teacher_id === profile?.id).length} period(s) saved.
+                    Upload your class program (image, PDF, or CSV) so AI can auto-fill your COT
+                    slots and help find free periods for substitutes.
+                  </p>
+                </div>
+              </div>
+              <ActionButton
+                variant="softBlue"
+                icon={Upload}
+                onClick={() => setScheduleTeacher(profile)}
+                className="px-3.5 py-2 rounded-xl text-xs shrink-0"
+              >
+                Upload / Edit Schedule
+              </ActionButton>
+            </div>
+
             {isAdmin && (
               <>
                 <div className="bg-gradient-to-r from-blue-700 via-indigo-700 to-slate-900 rounded-3xl p-5 sm:p-6 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-md">
@@ -2390,27 +2489,36 @@ export default function App() {
                           </div>
                         </div>
 
-                        <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-slate-100">
-                          {!m.messenger_psid ? (
-                            <ActionButton
-                              variant="soft"
-                              loading={Boolean(busy[`code_${m.id}`])}
-                              loadingText="..."
-                              onClick={() =>
-                                updateMember(
-                                  `code_${m.id}`,
-                                  m.id,
-                                  { messenger_link_code: generateLinkCode() },
-                                  `Generated link code for ${m.full_name}`
-                                )
-                              }
-                              className="px-2.5 py-1 rounded-lg text-[11px]"
+                        <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-slate-100 flex-wrap">
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setScheduleTeacher(m)}
+                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200/70 px-2 py-1 rounded-lg cursor-pointer"
+                              title="Upload or view teacher schedule"
                             >
-                              New Code
-                            </ActionButton>
-                          ) : (
-                            <span className="text-[11px] text-slate-400">Ready for alerts</span>
-                          )}
+                              <Upload className="w-3 h-3" /> Schedule (
+                              {schedules.filter((s) => s.teacher_id === m.id).length})
+                            </button>
+                            {!m.messenger_psid && (
+                              <ActionButton
+                                variant="soft"
+                                loading={Boolean(busy[`code_${m.id}`])}
+                                loadingText="..."
+                                onClick={() =>
+                                  updateMember(
+                                    `code_${m.id}`,
+                                    m.id,
+                                    { messenger_link_code: generateLinkCode() },
+                                    `Generated link code for ${m.full_name}`
+                                  )
+                                }
+                                className="px-2.5 py-1 rounded-lg text-[11px]"
+                              >
+                                New Code
+                              </ActionButton>
+                            )}
+                          </div>
                           {m.id !== profile.id && (
                             <select
                               disabled={Boolean(busy[`role_${m.id}`])}
@@ -2888,13 +2996,19 @@ export default function App() {
               value={subForm.substitute_teacher_id}
               onChange={(e) => setSubForm({ ...subForm, substitute_teacher_id: e.target.value })}
             >
-              <option value="">— Select teacher —</option>
+              <option value="">— Select teacher (free periods sorted first) —</option>
               {approvedMembers
                 .filter((m) => m.id !== subForm.absent_teacher_id)
-                .map((m) => (
+                .map((m) => ({
+                  member: m,
+                  avail: getSubstituteAvailability(m.id, subForm.sub_date, subForm.period_time),
+                }))
+                .sort((a, b) => a.avail.rank - b.avail.rank || a.member.full_name.localeCompare(b.member.full_name))
+                .map(({ member: m, avail }) => (
                   <option key={m.id} value={m.id}>
-                    {m.full_name} {m.department ? `(${m.department})` : ""}{" "}
-                    {m.messenger_psid ? "• Bot Linked" : ""}
+                    {m.full_name} {m.department ? `(${m.department})` : ""}
+                    {avail.tag}
+                    {m.messenger_psid ? " • Bot" : ""}
                   </option>
                 ))}
             </select>
@@ -3013,6 +3127,38 @@ export default function App() {
         onClose={() => !busy.createCot && closeModal()}
       >
         <form onSubmit={handleCreateOrEditCot} className="space-y-3.5 text-sm">
+          {(() => {
+            const myClasses = schedules.filter(
+              (s) => s.teacher_id === profile?.id && !s.is_vacant
+            );
+            if (myClasses.length === 0) return null;
+            return (
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-bold text-indigo-700 flex items-center gap-1">
+                  <Sparkles className="w-3 h-3" /> Quick-pick from your saved schedule
+                </p>
+                <div className="flex flex-wrap gap-1.5 max-h-20 overflow-y-auto">
+                  {myClasses.map((cl, i) => (
+                    <button
+                      key={cl.id || i}
+                      type="button"
+                      onClick={() =>
+                        setCotForm((prev) => ({
+                          ...prev,
+                          period_time: cl.period_time || prev.period_time,
+                          subject_grade: cl.subject_grade || prev.subject_grade,
+                          room: cl.room || prev.room,
+                        }))
+                      }
+                      className="text-[10px] font-semibold bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 px-2 py-1 rounded-lg cursor-pointer"
+                    >
+                      {cl.day_of_week} {cl.period_time} • {cl.subject_grade}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">Date</label>
@@ -3223,6 +3369,23 @@ export default function App() {
           </ActionButton>
         </form>
       </Modal>
+
+      <ScheduleModal
+        key={scheduleTeacher?.id || "none"}
+        open={Boolean(scheduleTeacher)}
+        teacher={scheduleTeacher}
+        existingEntries={schedules.filter((s) => s.teacher_id === scheduleTeacher?.id)}
+        accessToken={session?.access_token}
+        onClose={() => setScheduleTeacher(null)}
+        onSaveEntries={handleSaveSchedule}
+      />
+
+      <MpsModal
+        open={mpsOpen}
+        accessToken={session?.access_token}
+        onClose={() => setMpsOpen(false)}
+        onNotifyMissing={handleNotifyMissingMps}
+      />
 
       <Toast toast={toast} onDismiss={() => setToast(null)} />
     </div>

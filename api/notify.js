@@ -1,5 +1,5 @@
 import { supabaseAdmin } from "./_lib/supabase.js";
-import { sendUtilityTemplate } from "./_lib/messenger.js";
+import { sendUtilityTemplate, sendMemoReminderTemplate } from "./_lib/messenger.js";
 import { buildSchoolDigestText } from "./cron-reminders.js";
 
 function todayManila() {
@@ -138,13 +138,13 @@ export default async function handler(req, res) {
     let sent = 0;
     let failed = 0;
     for (const m of targets) {
-      const r = await sendUtilityTemplate(m.messenger_psid, "memo_deadline_reminder_v2", [
-        admin.schools?.name || "School",
-        m.full_name || "Teacher",
-        displayTitle,
-        due_date || "TBD",
-        "PENDING",
-      ]);
+      const r = await sendMemoReminderTemplate(m.messenger_psid, {
+        schoolName: admin.schools?.name || "School",
+        teacherName: m.full_name || "Teacher",
+        title: displayTitle,
+        dueDate: due_date || "TBD",
+        status: "PENDING",
+      });
       if (r?.message_id) sent++;
       else failed++;
     }
@@ -162,6 +162,15 @@ export default async function handler(req, res) {
     return res.status(404).json({ error: "Teacher not linked to Messenger" });
   }
 
-  const result = await sendUtilityTemplate(teacher.messenger_psid, template_name, params);
+  const result =
+    template_name === "memo_deadline_reminder_v2" && Array.isArray(params)
+      ? await sendMemoReminderTemplate(teacher.messenger_psid, {
+          schoolName: params[0] || admin.schools?.name || "School",
+          teacherName: params[1] || "Teacher",
+          title: params[2] || "Reminder",
+          dueDate: params[3] || "TBD",
+          status: params[4] || "PENDING",
+        })
+      : await sendUtilityTemplate(teacher.messenger_psid, template_name, params);
   return res.status(200).json({ ok: !result?.error, result });
 }
