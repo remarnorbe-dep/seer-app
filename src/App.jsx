@@ -40,6 +40,8 @@ import CalendarView from "./components/CalendarView";
 import TeacherMultiSelect from "./components/TeacherMultiSelect";
 import ScheduleModal from "./components/ScheduleModal";
 import MpsModal from "./components/MpsModal";
+import MasterScheduleTab from "./components/MasterScheduleTab";
+import { getClassPeriodTimes, findScheduleMatch } from "./utils/bellSchedule";
 import {
   StatusBadge,
   DuePill,
@@ -72,6 +74,7 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState({});
   const [tab, setTab] = useState("today");
+  const [facultySubTab, setFacultySubTab] = useState("roster");
   const [toast, setToast] = useState(null);
 
   const [memos, setMemos] = useState([]);
@@ -163,7 +166,8 @@ export default function App() {
 
   const isAdmin = profile?.role === "ADMIN";
   const today = todayManila();
-  const schoolPeriods = profile?.schools?.settings?.cot_periods || DEFAULT_PERIODS;
+  const configuredPeriods = getClassPeriodTimes(profile?.schools?.settings);
+  const schoolPeriods = configuredPeriods.length > 0 ? configuredPeriods : DEFAULT_PERIODS;
   const schoolLeaveTypes = profile?.schools?.settings?.leave_types || DEFAULT_LEAVE_TYPES;
   const approvedMembers = members.filter((m) => m.approved);
 
@@ -985,17 +989,31 @@ export default function App() {
     setModal("task");
   }
 
+  async function handleSaveSchoolSettings(nextSettings) {
+    const { error } = await supabase
+      .from("schools")
+      .update({ settings: nextSettings })
+      .eq("id", profile.school_id);
+    if (error) {
+      notify("error", error.message);
+      throw error;
+    }
+    setProfile((prev) =>
+      prev
+        ? { ...prev, schools: { ...(prev.schools || {}), settings: nextSettings } }
+        : prev
+    );
+    notify("success", "School schedule settings saved!");
+    await loadData();
+  }
+
   function getSubstituteAvailability(teacherId, dateStr, periodTime) {
     const tRows = schedules.filter((s) => s.teacher_id === teacherId);
     if (tRows.length === 0) return { rank: 1, tag: "" };
     const dayNames = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
     const d = dateStr ? new Date(`${dateStr}T12:00:00`) : new Date();
     const dayCode = dayNames[d.getDay()];
-    const match = tRows.find(
-      (s) =>
-        (s.day_of_week === dayCode || s.day_of_week === "DAILY") &&
-        s.period_time.trim().toLowerCase() === (periodTime || "").trim().toLowerCase()
-    );
+    const match = findScheduleMatch(tRows, dayCode, periodTime);
     if (!match || match.is_vacant) {
       return { rank: 0, tag: " • FREE / VACANT" };
     }
@@ -2312,6 +2330,47 @@ export default function App() {
         {/* MEMBERS / JOIN CODE / LINK CODE TAB */}
         {tab === "members" && (
           <div className="space-y-5 animate-fade-in">
+            {/* Faculty Sub-Tab Switcher */}
+            <div className="inline-flex items-center bg-slate-100 p-1 rounded-2xl border border-slate-200/80">
+              <button
+                type="button"
+                onClick={() => setFacultySubTab("roster")}
+                className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
+                  facultySubTab === "roster"
+                    ? "bg-white text-slate-900 shadow-xs"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                <Users className="w-3.5 h-3.5" />
+                Faculty Roster
+              </button>
+              <button
+                type="button"
+                onClick={() => setFacultySubTab("schedule")}
+                className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
+                  facultySubTab === "schedule"
+                    ? "bg-white text-indigo-700 shadow-xs"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                <CalendarDays className="w-3.5 h-3.5" />
+                Master Schedule
+              </button>
+            </div>
+
+            {facultySubTab === "schedule" && (
+              <MasterScheduleTab
+                members={approvedMembers}
+                schedules={schedules}
+                schoolSettings={profile?.schools?.settings || {}}
+                isAdmin={isAdmin}
+                onSaveSchoolSettings={handleSaveSchoolSettings}
+                onEditTeacherSchedule={(teacher) => setScheduleTeacher(teacher)}
+              />
+            )}
+
+            {facultySubTab === "roster" && (
+              <>
             <div className="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="flex items-start gap-3">
                 <div className="p-2.5 rounded-xl bg-blue-50 text-blue-700 shrink-0">
@@ -2611,6 +2670,8 @@ export default function App() {
                     ))}
                   </div>
                 </section>
+              </>
+            )}
               </>
             )}
           </div>
