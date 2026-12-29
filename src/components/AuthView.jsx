@@ -1,6 +1,8 @@
 import { useState } from "react";
+import { motion } from "motion/react";
 import { supabase } from "../lib/supabase";
 import { School, UserPlus, LogIn } from "lucide-react";
+import { ActionButton } from "./ui";
 
 export default function AuthView({ onNotify }) {
   const [mode, setMode] = useState("login"); // login | join | register
@@ -91,11 +93,18 @@ export default function AuthView({ onNotify }) {
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-blue-50 via-slate-50 to-indigo-50 p-4">
-      <div className="w-full max-w-md bg-white rounded-2xl shadow-xl border border-slate-200/80 overflow-hidden">
+      <motion.div
+        initial={{ opacity: 0, y: 14, scale: 0.98 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        transition={{ type: "spring", stiffness: 380, damping: 32 }}
+        className="w-full max-w-md bg-white rounded-2xl shadow-xl border border-slate-200/80 overflow-hidden"
+      >
         <div className="bg-blue-700 px-6 py-6 text-center text-white">
-          <div className="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-white/15 border border-white/25 mb-3 font-extrabold text-lg tracking-wider">
-            S
-          </div>
+          <img
+            src="/icon-192.png"
+            alt="SEER"
+            className="inline-block w-14 h-14 rounded-2xl object-cover mb-3 shadow-md ring-2 ring-white/25"
+          />
           <h1 className="text-2xl font-extrabold tracking-tight">SEER</h1>
           <p className="text-sm font-medium text-blue-100 mt-0.5">
             Smart Eskwela Event &amp; Reminder
@@ -110,21 +119,29 @@ export default function AuthView({ onNotify }) {
             { id: "login", label: "Sign In", icon: LogIn },
             { id: "join", label: "Join School", icon: UserPlus },
             { id: "register", label: "New School", icon: School },
-          ].map(({ id, label, icon: Icon }) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setMode(id)}
-              className={`flex items-center justify-center gap-1.5 py-3 border-b-2 transition ${
-                mode === id
-                  ? "border-blue-700 text-blue-700 bg-white"
-                  : "border-transparent text-slate-500 hover:text-slate-700"
-              }`}
-            >
-              <Icon className="w-3.5 h-3.5" />
-              {label}
-            </button>
-          ))}
+          ].map(({ id, label, icon: Icon }) => {
+            const active = mode === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setMode(id)}
+                className={`relative flex items-center justify-center gap-1.5 py-3 transition-colors cursor-pointer ${
+                  active ? "text-blue-700 bg-white" : "text-slate-500 hover:text-slate-700"
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5 relative z-10" />
+                <span className="relative z-10">{label}</span>
+                {active && (
+                  <motion.span
+                    layoutId="auth-tab-indicator"
+                    transition={{ type: "spring", stiffness: 500, damping: 38 }}
+                    className="absolute inset-x-0 bottom-0 h-0.5 bg-blue-700"
+                  />
+                )}
+              </button>
+            );
+          })}
         </div>
 
         <form onSubmit={handleSubmit} className="p-6 space-y-3.5">
@@ -236,20 +253,20 @@ export default function AuthView({ onNotify }) {
             />
           </div>
 
-          <button
-            disabled={loading}
-            className="w-full bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white py-2.5 rounded-xl font-semibold text-sm transition shadow-sm"
+          <ActionButton
+            type="submit"
+            loading={loading}
+            loadingText="Please wait..."
+            className="w-full py-2.5 rounded-xl text-sm"
           >
-            {loading
-              ? "Please wait..."
-              : mode === "login"
+            {mode === "login"
               ? "Sign In"
               : mode === "join"
               ? "Join School"
               : "Register School & Create Admin"}
-          </button>
+          </ActionButton>
         </form>
-      </div>
+      </motion.div>
     </div>
   );
 }

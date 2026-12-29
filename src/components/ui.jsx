@@ -1,4 +1,5 @@
 import { X, CheckCircle2, AlertCircle, Info, Loader2 } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
 
 export function todayManila() {
   return new Intl.DateTimeFormat("en-CA", {
@@ -292,51 +293,85 @@ export function EmptyState({ icon: Icon, title, description, action }) {
 }
 
 export function Modal({ open, title, subtitle, onClose, children }) {
-  if (!open) return null;
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/45 backdrop-blur-[2px] p-0 sm:p-4">
-      <div className="bg-white w-full sm:max-w-lg rounded-t-3xl sm:rounded-2xl shadow-2xl border border-slate-200 max-h-[92vh] flex flex-col animate-modal-pop">
-        <div className="px-5 py-4 border-b border-slate-100 flex items-start justify-between gap-3">
-          <div>
-            <h2 className="text-base font-bold text-slate-900">{title}</h2>
-            {subtitle && <p className="text-xs text-slate-500 mt-0.5">{subtitle}</p>}
-          </div>
-          <button
-            onClick={onClose}
-            className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition"
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          key="modal-backdrop"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.16 }}
+          onClick={onClose}
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/45 backdrop-blur-[2px] p-0 sm:p-4"
+        >
+          <motion.div
+            key="modal-panel"
+            initial={{ opacity: 0, y: 24, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 18, scale: 0.98 }}
+            transition={{ type: "spring", stiffness: 420, damping: 34 }}
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white w-full sm:max-w-lg rounded-t-3xl sm:rounded-2xl shadow-2xl border border-slate-200 max-h-[92vh] flex flex-col"
           >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-        <div className="p-5 overflow-y-auto">{children}</div>
-      </div>
-    </div>
+            <div className="px-5 py-4 border-b border-slate-100 flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">{title}</h2>
+                {subtitle && <p className="text-xs text-slate-500 mt-0.5">{subtitle}</p>}
+              </div>
+              <button
+                onClick={onClose}
+                aria-label="Close modal"
+                className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-5 overflow-y-auto">{children}</div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }
 
 export function Toast({ toast, onDismiss }) {
-  if (!toast) return null;
   const styles = {
     success: "bg-emerald-600 text-white",
     error: "bg-rose-600 text-white",
     info: "bg-slate-900 text-white",
   };
   const Icon =
-    toast.type === "success" ? CheckCircle2 : toast.type === "error" ? AlertCircle : Info;
+    toast?.type === "success" ? CheckCircle2 : toast?.type === "error" ? AlertCircle : Info;
 
   return (
-    <div className="fixed bottom-5 right-5 z-50 max-w-sm animate-fade-in">
-      <div
-        className={`flex items-center gap-2.5 px-4 py-3 rounded-2xl shadow-xl text-sm font-medium ${
-          styles[toast.type] || styles.info
-        }`}
-      >
-        <Icon className="w-4 h-4 shrink-0" />
-        <span className="flex-1">{toast.message}</span>
-        <button onClick={onDismiss} className="opacity-75 hover:opacity-100">
-          <X className="w-4 h-4" />
-        </button>
-      </div>
-    </div>
+    <AnimatePresence>
+      {toast && (
+        <motion.div
+          key={toast.message}
+          initial={{ opacity: 0, y: 16, scale: 0.96 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          exit={{ opacity: 0, y: 12, scale: 0.96 }}
+          transition={{ type: "spring", stiffness: 460, damping: 32 }}
+          className="fixed bottom-5 right-5 z-50 max-w-sm"
+        >
+          <div
+            className={`flex items-center gap-2.5 px-4 py-3 rounded-2xl shadow-xl text-sm font-medium ${
+              styles[toast.type] || styles.info
+            }`}
+          >
+            <Icon className="w-4 h-4 shrink-0" />
+            <span className="flex-1">{toast.message}</span>
+            <button
+              onClick={onDismiss}
+              aria-label="Dismiss notification"
+              className="opacity-75 hover:opacity-100 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }

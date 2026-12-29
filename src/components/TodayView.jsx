@@ -198,11 +198,12 @@ export default function TodayView({
             iconBg: "bg-emerald-50 text-emerald-700",
             tab: "repairs",
           },
-        ].map(({ label, value, sub, icon: Icon, bar, iconBg, tab }) => (
+        ].map(({ label, value, sub, icon: Icon, bar, iconBg, tab }, idx) => (
           <button
             key={label}
             onClick={() => onNavigate(tab)}
-            className="relative overflow-hidden text-left bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:-translate-y-0.5 transition-all group cursor-pointer"
+            style={{ animationDelay: `${idx * 45}ms` }}
+            className="animate-kpi-enter relative overflow-hidden text-left bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs hover:shadow-md hover:-translate-y-0.5 transition-all group cursor-pointer"
           >
             <div className={`absolute inset-x-0 top-0 h-1 bg-gradient-to-r ${bar}`} />
             <div className="flex items-start justify-between gap-2 pt-1">
