@@ -38,6 +38,7 @@ import {
 import AuthView from "./components/AuthView";
 import TodayView from "./components/TodayView";
 import CalendarView from "./components/CalendarView";
+import ComplianceHub from "./components/ComplianceHub";
 import TeacherMultiSelect from "./components/TeacherMultiSelect";
 import ScheduleModal from "./components/ScheduleModal";
 import MpsModal from "./components/MpsModal";
@@ -1677,6 +1678,9 @@ export default function App() {
               setModal(type);
             }}
             onCopyMemoGC={copyMemoForGC}
+            onUpdateLeaveStatus={updateLeaveStatus}
+            onUpdateCotStatus={updateCotStatus}
+            onUpdateRepairStatus={updateRepairStatus}
           />
         )}
 
@@ -1739,7 +1743,39 @@ export default function App() {
                 </div>
               )}
             </div>
-            {renderComplianceCards(regularMemos, false)}
+            <ComplianceHub
+              items={regularMemos}
+              submissions={submissions}
+              profile={profile}
+              isAdmin={isAdmin}
+              isTaskMode={false}
+              busy={busy}
+              expandedMemoId={expandedMemoId}
+              setExpandedMemoId={setExpandedMemoId}
+              onCreateNew={() => {
+                setEditing(null);
+                setModal("memo");
+              }}
+              onAssignTaskFromMemo={openAssignTaskFromMemo}
+              onCopyMemoGC={copyMemoForGC}
+              onEditMemo={openEditMemo}
+              onDeleteMemo={(m) =>
+                setConfirmDelete({ table: "memos", id: m.id, label: `"${m.title}"` })
+              }
+              onUpdateSubmissionStatus={updateSubmissionStatus}
+              onRemindPendingSubmission={remindPendingSubmission}
+              calendarProps={{
+                isAdmin,
+                memos,
+                cots,
+                leaves,
+                events,
+                substitutions,
+                busy,
+                onAddEvent: openAddEventModal,
+                onDeleteEvent: handleDeleteEvent,
+              }}
+            />
           </div>
         )}
 
@@ -1776,7 +1812,39 @@ export default function App() {
                 </ActionButton>
               )}
             </div>
-            {renderComplianceCards(assignedTasks, true)}
+            <ComplianceHub
+              items={assignedTasks}
+              submissions={submissions}
+              profile={profile}
+              isAdmin={isAdmin}
+              isTaskMode={true}
+              busy={busy}
+              expandedMemoId={expandedMemoId}
+              setExpandedMemoId={setExpandedMemoId}
+              onCreateNew={() => {
+                setEditing(null);
+                setModal("task");
+              }}
+              onAssignTaskFromMemo={openAssignTaskFromMemo}
+              onCopyMemoGC={copyMemoForGC}
+              onEditMemo={openEditMemo}
+              onDeleteMemo={(m) =>
+                setConfirmDelete({ table: "memos", id: m.id, label: `"${m.title}"` })
+              }
+              onUpdateSubmissionStatus={updateSubmissionStatus}
+              onRemindPendingSubmission={remindPendingSubmission}
+              calendarProps={{
+                isAdmin,
+                memos,
+                cots,
+                leaves,
+                events,
+                substitutions,
+                busy,
+                onAddEvent: openAddEventModal,
+                onDeleteEvent: handleDeleteEvent,
+              }}
+            />
           </div>
         )}
 

@@ -1,4 +1,15 @@
-import { X, CheckCircle2, AlertCircle, Info, Loader2 } from "lucide-react";
+import {
+  X,
+  CheckCircle2,
+  AlertCircle,
+  Info,
+  Loader2,
+  HeartPulse,
+  Palmtree,
+  Briefcase,
+  Award,
+  AlertTriangle,
+} from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 
 export function todayManila() {
@@ -232,6 +243,162 @@ const DOT_STYLES = {
   MEMO: "bg-sky-500",
 };
 
+export function getComplianceStatus(dueDate, done = 0, total = 0) {
+  if (total > 0 && done >= total) {
+    return {
+      key: "COMPLETED",
+      label: "DONE",
+      cellClass: "bg-emerald-500 text-white shadow-xs",
+      barClass: "bg-emerald-500",
+      topAccent: "from-emerald-400 to-emerald-600",
+      dotClass: "bg-emerald-500",
+    };
+  }
+  const diff = daysUntil(dueDate);
+  if (diff !== null && diff < 0) {
+    return {
+      key: "OVERDUE",
+      label: `OVERDUE (${Math.abs(diff)}d)`,
+      cellClass: "bg-rose-500 text-white shadow-xs",
+      barClass: "bg-rose-500",
+      topAccent: "from-rose-400 to-rose-600",
+      dotClass: "bg-rose-500",
+    };
+  }
+  if (diff !== null && diff <= 7) {
+    return {
+      key: "DUE_SOON",
+      label: diff === 0 ? "DUE TODAY" : `DUE IN ${diff}d`,
+      cellClass: "bg-amber-500 text-white shadow-xs",
+      barClass: "bg-amber-500",
+      topAccent: "from-amber-400 to-orange-500",
+      dotClass: "bg-amber-500",
+    };
+  }
+  if (!dueDate) {
+    return {
+      key: "UPCOMING",
+      label: "FOR INFO",
+      cellClass: "bg-sky-500 text-white shadow-xs",
+      barClass: "bg-sky-500",
+      topAccent: "from-sky-400 to-blue-500",
+      dotClass: "bg-sky-500",
+    };
+  }
+  return {
+    key: "UPCOMING",
+    label: "ON TRACK",
+    cellClass: "bg-blue-600 text-white shadow-xs",
+    barClass: "bg-blue-600",
+    topAccent: "from-blue-500 to-indigo-600",
+    dotClass: "bg-blue-600",
+  };
+}
+
+export function StatusPillBlock({ label, cellClass = "bg-slate-600 text-white", className = "" }) {
+  return (
+    <span
+      className={`inline-flex items-center justify-center px-3 py-1 rounded-lg text-[10.5px] font-extrabold uppercase tracking-wide whitespace-nowrap text-center ${cellClass} ${className}`}
+    >
+      {label}
+    </span>
+  );
+}
+
+const LEAVE_TYPE_META = {
+  SL: {
+    label: "Sick Leave",
+    short: "SL",
+    icon: HeartPulse,
+    badgeClass: "bg-rose-500 text-white",
+    pillClass: "bg-rose-50 text-rose-700 border-rose-200",
+  },
+  VL: {
+    label: "Vacation",
+    short: "VL",
+    icon: Palmtree,
+    badgeClass: "bg-sky-500 text-white",
+    pillClass: "bg-sky-50 text-sky-700 border-sky-200",
+  },
+  OB: {
+    label: "Official Business",
+    short: "OB",
+    icon: Briefcase,
+    badgeClass: "bg-indigo-600 text-white",
+    pillClass: "bg-indigo-50 text-indigo-700 border-indigo-200",
+  },
+  SERVICE_CREDIT: {
+    label: "Service Credit",
+    short: "SC",
+    icon: Award,
+    badgeClass: "bg-emerald-600 text-white",
+    pillClass: "bg-emerald-50 text-emerald-700 border-emerald-200",
+  },
+  EMERGENCY: {
+    label: "Emergency",
+    short: "EL",
+    icon: AlertTriangle,
+    badgeClass: "bg-amber-500 text-white",
+    pillClass: "bg-amber-50 text-amber-800 border-amber-200",
+  },
+};
+
+export function getLeaveTypeMeta(type) {
+  const key = String(type || "").toUpperCase();
+  if (LEAVE_TYPE_META[key]) return LEAVE_TYPE_META[key];
+  if (key.includes("SICK")) return LEAVE_TYPE_META.SL;
+  if (key.includes("VAC")) return LEAVE_TYPE_META.VL;
+  if (key.includes("OFFICIAL") || key === "OB") return LEAVE_TYPE_META.OB;
+  if (key.includes("EMERG")) return LEAVE_TYPE_META.EMERGENCY;
+  return {
+    label: key.replaceAll("_", " ") || "Leave",
+    short: key.slice(0, 2) || "LV",
+    icon: Briefcase,
+    badgeClass: "bg-slate-600 text-white",
+    pillClass: "bg-slate-100 text-slate-700 border-slate-200",
+  };
+}
+
+export function LeaveAvatar({ name, leaveType, size = "md" }) {
+  const meta = getLeaveTypeMeta(leaveType);
+  const Icon = meta.icon;
+  return (
+    <div className="relative inline-flex shrink-0" title={`${name} — ${meta.label}`}>
+      <Avatar name={name} size={size} className="ring-2 ring-white" />
+      <span
+        className={`absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full flex items-center justify-center ring-2 ring-white shadow-xs ${meta.badgeClass}`}
+      >
+        <Icon className="w-2.5 h-2.5" />
+      </span>
+    </div>
+  );
+}
+
+export function Facepile({ items = [], max = 4, size = "xs" }) {
+  const shown = items.slice(0, max);
+  const extra = Math.max(0, items.length - max);
+  const overflowSize = size === "sm" ? "w-7 h-7 text-[10px]" : "w-6 h-6 text-[9.5px]";
+  return (
+    <div className="flex items-center -space-x-2">
+      {shown.map((item, idx) => (
+        <Avatar
+          key={item.id || idx}
+          name={item.name || "T"}
+          size={size}
+          className="ring-2 ring-white"
+        />
+      ))}
+      {extra > 0 && (
+        <span
+          className={`${overflowSize} rounded-full bg-slate-200 text-slate-700 font-extrabold inline-flex items-center justify-center ring-2 ring-white shrink-0`}
+        >
+          +{extra}
+        </span>
+      )}
+    </div>
+  );
+}
+
 export function StatusBadge({ value, className = "" }) {
   const key = String(value || "").toUpperCase();
   const style = BADGE_STYLES[key] || "bg-slate-100 text-slate-600 border-slate-200";
@@ -251,27 +418,27 @@ export function DuePill({ dueDate }) {
   if (diff === null) return null;
   if (diff < 0) {
     return (
-      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200 whitespace-nowrap">
+      <span className="inline-flex items-center px-2.5 py-0.5 rounded-md text-[10.5px] font-extrabold bg-rose-500 text-white shadow-xs whitespace-nowrap">
         {Math.abs(diff)}d overdue
       </span>
     );
   }
   if (diff === 0) {
     return (
-      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-orange-50 text-orange-700 border border-orange-200 whitespace-nowrap">
+      <span className="inline-flex items-center px-2.5 py-0.5 rounded-md text-[10.5px] font-extrabold bg-orange-500 text-white shadow-xs whitespace-nowrap">
         Due today
       </span>
     );
   }
   if (diff <= 3) {
     return (
-      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200 whitespace-nowrap">
+      <span className="inline-flex items-center px-2.5 py-0.5 rounded-md text-[10.5px] font-extrabold bg-amber-500 text-white shadow-xs whitespace-nowrap">
         In {diff}d
       </span>
     );
   }
   return (
-    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-slate-100 text-slate-600 whitespace-nowrap">
+    <span className="inline-flex items-center px-2.5 py-0.5 rounded-md text-[10.5px] font-bold bg-blue-600 text-white/95 whitespace-nowrap">
       In {diff}d
     </span>
   );
